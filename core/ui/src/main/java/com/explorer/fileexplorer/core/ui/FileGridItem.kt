@@ -39,6 +39,7 @@ fun FileGridItem(
     item: FileItem,
     isSelected: Boolean = false,
     selectionMode: Boolean = false,
+    enabled: Boolean = true,
     visibleColumns: Set<FileColumn> = FileColumn.DEFAULT_VISIBLE_COLUMNS,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -53,7 +54,9 @@ fun FileGridItem(
     Surface(color = backgroundColor, modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
+                .alpha(if (enabled) 1f else 0.42f)
                 .combinedClickable(
+                    enabled = enabled,
                     onClickLabel = stringResource(DesignSystemR.string.open),
                     onLongClickLabel = stringResource(DesignSystemR.string.select),
                     role = Role.Button,

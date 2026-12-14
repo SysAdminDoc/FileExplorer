@@ -35,6 +35,7 @@ fun FileListItem(
     item: FileItem,
     isSelected: Boolean = false,
     selectionMode: Boolean = false,
+    enabled: Boolean = true,
     compact: Boolean = false,
     visibleColumns: Set<FileColumn> = FileColumn.DEFAULT_VISIBLE_COLUMNS,
     showDirectorySizes: Boolean = false,
@@ -83,8 +84,10 @@ fun FileListItem(
     ) {
         Row(
             modifier = Modifier
-                .then(swipeModifier)
+                .then(if (enabled) swipeModifier else Modifier)
+                .alpha(if (enabled) 1f else 0.42f)
                 .combinedClickable(
+                    enabled = enabled,
                     onClickLabel = stringResource(DesignSystemR.string.open),
                     onLongClickLabel = stringResource(DesignSystemR.string.select),
                     role = Role.Button,

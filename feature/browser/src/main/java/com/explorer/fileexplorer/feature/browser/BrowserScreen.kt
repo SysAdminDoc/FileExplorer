@@ -64,6 +64,12 @@ import java.io.File
 fun BrowserScreen(
     viewModel: BrowserViewModel = hiltViewModel(),
     initialPath: String? = null,
+    pickerRequest: PickerRequest = PickerRequest(),
+    isLocalStorageRootPath: (String) -> Boolean = { true },
+    onPickFiles: (List<File>) -> Unit = {},
+    onCreateFile: (String, String) -> Unit = { _, _ -> },
+    onPickDirectory: (File) -> Unit = {},
+    onCancelPicker: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenSavedSearch: (SavedSearchEntity) -> Unit = {},
     onOpenSettings: () -> Unit = {},
@@ -94,6 +100,68 @@ fun BrowserScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var showSortMenu by remember { mutableStateOf(false) }
+    var createFileName by remember(pickerRequest.initialTitle) { mutableStateOf(pickerRequest.initialTitle) }
+    var pendingOverwriteTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun isItemEnabledInPicker(item: FileItem): Boolean = when (pickerRequest.mode) {
+        PickerMode.NONE -> true
+        PickerMode.PICK_FILE -> {
+            item.isDirectory ||
+                (item.path.startsWith("/") && MimeTypeMatcher.matches(item, pickerRequest.mimeTypes))
+        }
+        PickerMode.CREATE_FILE -> item.isDirectory || item.path.startsWith("/")
+        PickerMode.PICK_DIRECTORY -> item.isDirectory
+    }
+
+    fun handleItemClick(item: FileItem) {
+        if (!pickerRequest.isPickerActive) {
+            viewModel.onItemClick(item)
+            return
+        }
+        if (item.isDirectory) {
+            viewModel.navigateTo(item.path)
+            return
+        }
+        when (pickerRequest.mode) {
+            PickerMode.NONE -> viewModel.onItemClick(item)
+            PickerMode.PICK_FILE -> {
+                if (!item.path.startsWith("/")) {
+                    Toast.makeText(context, context.getString(DesignSystemR.string.picker_local_files_only), Toast.LENGTH_SHORT).show()
+                    return
+                }
+                if (!MimeTypeMatcher.matches(item, pickerRequest.mimeTypes)) {
+                    Toast.makeText(context, context.getString(DesignSystemR.string.picker_type_mismatch), Toast.LENGTH_SHORT).show()
+                    return
+                }
+                if (pickerRequest.allowMultiple) {
+                    viewModel.toggleSelection(item.path)
+                } else {
+                    onPickFiles(listOf(File(item.path)))
+                }
+            }
+            PickerMode.CREATE_FILE -> {
+                if (item.path.startsWith("/")) {
+                    createFileName = item.name
+                }
+            }
+            PickerMode.PICK_DIRECTORY -> Unit
+        }
+    }
+
+    fun handleItemLongClick(item: FileItem) {
+        if (!pickerRequest.isPickerActive) {
+            viewModel.onItemLongClick(item)
+            return
+        }
+        if (pickerRequest.mode == PickerMode.PICK_FILE &&
+            pickerRequest.allowMultiple &&
+            !item.isDirectory &&
+            item.path.startsWith("/") &&
+            MimeTypeMatcher.matches(item, pickerRequest.mimeTypes)
+        ) {
+            viewModel.toggleSelection(item.path)
+        }
+    }
     val usbTreePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         uri?.let(viewModel::addUsbTree)
     }
@@ -189,6 +257,7 @@ fun BrowserScreen(
                 recentLocations = state.recentLocations,
                 savedSearches = state.savedSearches,
                 rootState = state.rootState, rootEnabled = state.rootEnabled,
+                pickerActive = pickerRequest.isPickerActive,
                 onNavigate = { path -> viewModel.navigateTo(path); scope.launch { drawerState.close() } },
                 onOpenUsbPicker = {
                     scope.launch { drawerState.close() }
@@ -218,59 +287,149 @@ fun BrowserScreen(
                 onOpenTransfers = { scope.launch { drawerState.close() }; onOpenTransfers() })
         },
     ) {
+        val effectiveDualPane = state.dualPaneEnabled && !pickerRequest.isPickerActive
         Scaffold(
             topBar = {
-                if (state.selectionMode) {
-                    SelectionTopBar(
-                        selectedCount = state.selectedCount,
-                        insideArchive = state.insideArchive,
-                        onClear = viewModel::clearSelection, onSelectAll = viewModel::selectAll,
-                        onCopy = viewModel::copySelected, onCut = viewModel::cutSelected,
-                        canCopy = state.capabilityMatrix.isActionEnabled(RepositoryOperation.COPY),
-                        canMove = state.capabilityMatrix.isActionEnabled(RepositoryOperation.MOVE),
-                        canTrash = state.capabilityMatrix.isActionEnabled(RepositoryFeature.TRASH),
-                        canDelete = state.capabilityMatrix.isActionEnabled(RepositoryOperation.DELETE),
-                        canCompress = state.capabilityMatrix.isActionEnabled(RepositoryFeature.ARCHIVE_CREATION),
-                        canWatchIntegrity = state.capabilityMatrix.isActionEnabled(RepositoryFeature.CHECKSUMS),
-                        onDelete = viewModel::deleteSelected,
-                        onPermanentDelete = viewModel::permanentlyDeleteSelected,
-                        onShare = viewModel::shareSelected,
-                        onSendNearby = viewModel::sendNearbySelected,
-                        onCast = viewModel::castSelected,
-                        onEncrypt = viewModel::encryptSelected,
-                        onDecrypt = viewModel::requestDecryptSelected,
-                        onAddToVault = viewModel::requestAddToVaultSelected,
-                        onCompress = viewModel::showCompressDialog,
-                        onWatchIntegrity = viewModel::watchSelectedIntegrity,
-                        onTag = viewModel::showTagDialog,
-                        onBatchRename = viewModel::showBatchRenameDialog,
-                        onRename = { state.files.firstOrNull { it.path in state.selectedItems }?.let { viewModel.showRename(it) } },
-                        onProperties = { state.files.firstOrNull { it.path in state.selectedItems }?.let { viewModel.showProperties(it) } },
-                        onHexView = {
-                            state.files.firstOrNull { it.path in state.selectedItems }
-                                ?.takeIf { !it.isDirectory }
-                                ?.let { onOpenHexEditor(it.path) }
-                        })
-                } else {
-                    BrowserTopBar(
-                        onMenuClick = { scope.launch { drawerState.open() } },
-                        onSearchClick = onOpenSearch, onSortClick = { showSortMenu = true },
-                        onViewToggle = viewModel::toggleViewMode, onToggleHidden = viewModel::toggleHidden,
-                        onToggleColumn = viewModel::toggleColumn,
-                        onNewFolder = viewModel::showNewFolderDialog,
-                        canCreateFolder = state.capabilityMatrix.isActionEnabled(RepositoryOperation.CREATE_DIRECTORY),
-                        viewMode = state.viewMode, visibleColumns = state.visibleColumns, showHidden = state.showHidden,
-                        canPaste = state.canPaste, onPaste = viewModel::paste,
-                        rootEnabled = state.rootEnabled, isRootPath = state.isRootPath,
-                        insideArchive = state.insideArchive,
-                        canExtract = state.capabilityMatrix.isActionEnabled(RepositoryFeature.ARCHIVE_EXTRACTION),
-                        dualPaneEnabled = state.dualPaneEnabled,
-                        onToggleDualPane = viewModel::toggleDualPane,
-                        onExtractAll = { viewModel.extractArchive() })
+                when {
+                    pickerRequest.isPickerActive &&
+                        pickerRequest.mode == PickerMode.PICK_FILE &&
+                        pickerRequest.allowMultiple &&
+                        state.selectionMode -> {
+                        PickerSelectionTopBar(
+                            selectedCount = state.selectedCount,
+                            onClear = viewModel::clearSelection,
+                            onSelectAll = {
+                                viewModel.selectPaths(
+                                    state.files
+                                        .filter { !it.isDirectory && isItemEnabledInPicker(it) }
+                                        .map { it.path }
+                                        .toSet(),
+                                )
+                            },
+                            onCancel = onCancelPicker,
+                        )
+                    }
+                    !pickerRequest.isPickerActive && state.selectionMode -> {
+                        SelectionTopBar(
+                            selectedCount = state.selectedCount,
+                            insideArchive = state.insideArchive,
+                            onClear = viewModel::clearSelection, onSelectAll = viewModel::selectAll,
+                            onCopy = viewModel::copySelected, onCut = viewModel::cutSelected,
+                            canCopy = state.capabilityMatrix.isActionEnabled(RepositoryOperation.COPY),
+                            canMove = state.capabilityMatrix.isActionEnabled(RepositoryOperation.MOVE),
+                            canTrash = state.capabilityMatrix.isActionEnabled(RepositoryFeature.TRASH),
+                            canDelete = state.capabilityMatrix.isActionEnabled(RepositoryOperation.DELETE),
+                            canCompress = state.capabilityMatrix.isActionEnabled(RepositoryFeature.ARCHIVE_CREATION),
+                            canWatchIntegrity = state.capabilityMatrix.isActionEnabled(RepositoryFeature.CHECKSUMS),
+                            onDelete = viewModel::deleteSelected,
+                            onPermanentDelete = viewModel::permanentlyDeleteSelected,
+                            onShare = viewModel::shareSelected,
+                            onSendNearby = viewModel::sendNearbySelected,
+                            onCast = viewModel::castSelected,
+                            onEncrypt = viewModel::encryptSelected,
+                            onDecrypt = viewModel::requestDecryptSelected,
+                            onAddToVault = viewModel::requestAddToVaultSelected,
+                            onCompress = viewModel::showCompressDialog,
+                            onWatchIntegrity = viewModel::watchSelectedIntegrity,
+                            onTag = viewModel::showTagDialog,
+                            onBatchRename = viewModel::showBatchRenameDialog,
+                            onRename = { state.files.firstOrNull { it.path in state.selectedItems }?.let { viewModel.showRename(it) } },
+                            onProperties = { state.files.firstOrNull { it.path in state.selectedItems }?.let { viewModel.showProperties(it) } },
+                            onHexView = {
+                                state.files.firstOrNull { it.path in state.selectedItems }
+                                    ?.takeIf { !it.isDirectory }
+                                    ?.let { onOpenHexEditor(it.path) }
+                            })
+                    }
+                    else -> {
+                        BrowserTopBar(
+                            title = when (pickerRequest.mode) {
+                                PickerMode.NONE -> stringResource(DesignSystemR.string.app_name)
+                                PickerMode.PICK_FILE -> stringResource(
+                                    if (pickerRequest.allowMultiple) DesignSystemR.string.select_files
+                                    else DesignSystemR.string.select_file,
+                                )
+                                PickerMode.CREATE_FILE -> stringResource(DesignSystemR.string.save_file)
+                                PickerMode.PICK_DIRECTORY -> stringResource(DesignSystemR.string.choose_folder)
+                            },
+                            pickerActive = pickerRequest.isPickerActive,
+                            onCancelPicker = onCancelPicker,
+                            onMenuClick = { scope.launch { drawerState.open() } },
+                            onSearchClick = onOpenSearch, onSortClick = { showSortMenu = true },
+                            onViewToggle = viewModel::toggleViewMode, onToggleHidden = viewModel::toggleHidden,
+                            onToggleColumn = viewModel::toggleColumn,
+                            onNewFolder = viewModel::showNewFolderDialog,
+                            canCreateFolder = state.capabilityMatrix.isActionEnabled(RepositoryOperation.CREATE_DIRECTORY),
+                            viewMode = state.viewMode, visibleColumns = state.visibleColumns, showHidden = state.showHidden,
+                            canPaste = state.canPaste, onPaste = viewModel::paste,
+                            rootEnabled = state.rootEnabled, isRootPath = state.isRootPath,
+                            insideArchive = state.insideArchive,
+                            canExtract = state.capabilityMatrix.isActionEnabled(RepositoryFeature.ARCHIVE_EXTRACTION),
+                            dualPaneEnabled = effectiveDualPane,
+                            onToggleDualPane = viewModel::toggleDualPane,
+                            onExtractAll = { viewModel.extractArchive() })
+                    }
+                }
+            },
+            bottomBar = {
+                when (pickerRequest.mode) {
+                    PickerMode.NONE -> Unit
+                    PickerMode.PICK_FILE -> {
+                        PickerFileBottomBar(
+                            allowMultiple = pickerRequest.allowMultiple,
+                            selectedCount = state.selectedCount,
+                            onCancel = onCancelPicker,
+                            onConfirm = {
+                                val files = state.selectedItems.filter { it.startsWith("/") }.map(::File)
+                                if (files.isNotEmpty()) onPickFiles(files)
+                            },
+                        )
+                    }
+                    PickerMode.CREATE_FILE -> {
+                        val canSave = state.currentPath.startsWith("/") &&
+                            !state.insideArchive &&
+                            PickerFilenamePolicy.isValidFileName(createFileName)
+                        PickerCreateFileBottomBar(
+                            currentPath = state.currentPath,
+                            fileName = createFileName,
+                            onFileNameChange = { createFileName = it },
+                            canSave = canSave,
+                            onCancel = onCancelPicker,
+                            onSave = {
+                                val trimmedName = createFileName.trim()
+                                val target = File(state.currentPath, trimmedName)
+                                when {
+                                    target.exists() && target.isDirectory -> {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(DesignSystemR.string.picker_folder_exists_error),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                    target.exists() && target.isFile -> {
+                                        pendingOverwriteTarget = state.currentPath to trimmedName
+                                    }
+                                    else -> onCreateFile(state.currentPath, trimmedName)
+                                }
+                            },
+                        )
+                    }
+                    PickerMode.PICK_DIRECTORY -> {
+                        val inLocalDir = state.currentPath.startsWith("/") && !state.insideArchive
+                        val isSupportedRoot = !pickerRequest.requireLocalStorageRoot || isLocalStorageRootPath(state.currentPath)
+                        PickerDirectoryBottomBar(
+                            currentPath = state.currentPath,
+                            canPick = inLocalDir && isSupportedRoot,
+                            showLocalStorageHint = inLocalDir && !isSupportedRoot,
+                            onCancel = onCancelPicker,
+                            onUseFolder = { onPickDirectory(File(state.currentPath)) },
+                        )
+                    }
                 }
             },
             floatingActionButton = {
                 if (!state.selectionMode && !state.insideArchive &&
+                    pickerRequest.mode != PickerMode.PICK_FILE &&
                     state.capabilityMatrix.isActionEnabled(RepositoryOperation.CREATE_DIRECTORY)) {
                     FloatingActionButton(onClick = viewModel::showNewFolderDialog,
                         containerColor = MaterialTheme.colorScheme.primary) {
@@ -280,20 +439,22 @@ fun BrowserScreen(
             },
         ) { padding ->
             BoxWithConstraints(modifier = Modifier.padding(padding).fillMaxSize()) {
-                if (!state.dualPaneEnabled && LargeScreenLayoutPolicy.useThreePane(maxWidth.value.toInt())) {
+                if (!effectiveDualPane && LargeScreenLayoutPolicy.useThreePane(maxWidth.value.toInt())) {
                     LargeScreenBrowserContent(
                         state = state,
+                        isPickerActive = pickerRequest.isPickerActive,
+                        isItemEnabled = ::isItemEnabledInPicker,
                         onNavigate = viewModel::navigateTo,
-                        onOpenItem = viewModel::onItemClick,
-                        onLongClick = viewModel::onItemLongClick,
+                        onOpenItem = ::handleItemClick,
+                        onLongClick = ::handleItemLongClick,
                         onNavigateUp = viewModel::navigateUp,
                         onRefresh = viewModel::refresh,
                         onSelectAll = viewModel::selectAll,
                         onClearSelection = viewModel::clearSelection,
                         onDeleteSelected = viewModel::deleteSelected,
                         onShowProperties = viewModel::showProperties,
-                        onSwipeLeft = { item -> viewModel.applySwipe(item, state.swipeLeftAction) },
-                        onSwipeRight = { item -> viewModel.applySwipe(item, state.swipeRightAction) },
+                        onSwipeLeft = { item -> if (!pickerRequest.isPickerActive) viewModel.applySwipe(item, state.swipeLeftAction) },
+                        onSwipeRight = { item -> if (!pickerRequest.isPickerActive) viewModel.applySwipe(item, state.swipeRightAction) },
                         onSelectTab = { viewModel.selectTab(BrowserPane.PRIMARY, it) },
                         onCloseTab = { viewModel.closeTab(BrowserPane.PRIMARY, it) },
                         onAddTab = { viewModel.openTab(BrowserPane.PRIMARY) },
@@ -332,7 +493,7 @@ fun BrowserScreen(
                     }
                 }
 
-                if (!state.dualPaneEnabled) {
+                if (!effectiveDualPane) {
                     BrowserTabsBar(
                         tabs = state.tabs,
                         selectedIndex = state.selectedTabIndex,
@@ -381,7 +542,7 @@ fun BrowserScreen(
                     }
                 }
 
-                if (state.dualPaneEnabled) {
+                if (effectiveDualPane) {
                     DualPaneContent(
                         state = state,
                         onPrimaryNavigate = viewModel::navigateTo,
@@ -421,9 +582,10 @@ fun BrowserScreen(
                                             item = item,
                                             isSelected = item.path in state.selectedItems,
                                             selectionMode = state.selectionMode,
+                                            enabled = isItemEnabledInPicker(item),
                                             visibleColumns = state.visibleColumns,
-                                            onClick = { viewModel.onItemClick(item) },
-                                            onLongClick = { viewModel.onItemLongClick(item) },
+                                            onClick = { handleItemClick(item) },
+                                            onLongClick = { handleItemLongClick(item) },
                                         )
                                     }
                                 }
@@ -434,15 +596,20 @@ fun BrowserScreen(
                                             item = item,
                                             isSelected = item.path in state.selectedItems,
                                             selectionMode = state.selectionMode,
+                                            enabled = isItemEnabledInPicker(item),
                                             compact = state.compactDensity,
                                             visibleColumns = state.visibleColumns,
                                             showDirectorySizes = state.showDirectorySizes,
                                             directorySize = state.directorySizes[item.path],
                                             directorySizeUnavailable = item.path in state.directorySizesUnavailable,
-                                            onClick = { viewModel.onItemClick(item) },
-                                            onLongClick = { viewModel.onItemLongClick(item) },
-                                            onSwipeLeft = { viewModel.applySwipe(item, state.swipeLeftAction) },
-                                            onSwipeRight = { viewModel.applySwipe(item, state.swipeRightAction) },
+                                            onClick = { handleItemClick(item) },
+                                            onLongClick = { handleItemLongClick(item) },
+                                            onSwipeLeft = if (pickerRequest.isPickerActive) null else {
+                                                { viewModel.applySwipe(item, state.swipeLeftAction) }
+                                            },
+                                            onSwipeRight = if (pickerRequest.isPickerActive) null else {
+                                                { viewModel.applySwipe(item, state.swipeRightAction) }
+                                            },
                                         )
                                     }
                                 }
@@ -552,11 +719,225 @@ fun BrowserScreen(
             onDismiss = viewModel::dismissDrop,
         )
     }
+    pendingOverwriteTarget?.let { (dirPath, targetName) ->
+        AlertDialog(
+            onDismissRequest = { pendingOverwriteTarget = null },
+            title = { Text(stringResource(DesignSystemR.string.replace_existing_file_title)) },
+            text = { Text(stringResource(DesignSystemR.string.replace_existing_file_message, targetName)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingOverwriteTarget = null
+                        onCreateFile(dirPath, targetName)
+                    },
+                ) {
+                    Text(stringResource(DesignSystemR.string.replace))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingOverwriteTarget = null }) {
+                    Text(stringResource(DesignSystemR.string.cancel))
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PickerSelectionTopBar(
+    selectedCount: Int,
+    onClear: () -> Unit,
+    onSelectAll: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(stringResource(DesignSystemR.string.selected_count, selectedCount)) },
+        navigationIcon = {
+            IconButton(onClick = onClear) {
+                Icon(Icons.Filled.Close, stringResource(DesignSystemR.string.clear))
+            }
+        },
+        actions = {
+            IconButton(onClick = onSelectAll) {
+                Icon(Icons.Filled.SelectAll, stringResource(DesignSystemR.string.select_all))
+            }
+            TextButton(onClick = onCancel) {
+                Text(stringResource(DesignSystemR.string.cancel))
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    )
+}
+
+@Composable
+private fun PickerFileBottomBar(
+    allowMultiple: Boolean,
+    selectedCount: Int,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Surface(
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = when {
+                    allowMultiple && selectedCount > 0 -> stringResource(DesignSystemR.string.selected_count, selectedCount)
+                    allowMultiple -> stringResource(DesignSystemR.string.tap_files_to_select)
+                    else -> stringResource(DesignSystemR.string.tap_a_file_to_select)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onCancel) {
+                Text(stringResource(DesignSystemR.string.cancel))
+            }
+            if (allowMultiple) {
+                Button(
+                    onClick = onConfirm,
+                    enabled = selectedCount > 0,
+                ) {
+                    Text(stringResource(DesignSystemR.string.select_n_files, selectedCount))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerCreateFileBottomBar(
+    currentPath: String,
+    fileName: String,
+    onFileNameChange: (String) -> Unit,
+    canSave: Boolean,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+) {
+    val isNameInvalid = fileName.isNotEmpty() && !PickerFilenamePolicy.isValidFileName(fileName)
+    Surface(
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = fileName,
+                onValueChange = onFileNameChange,
+                label = { Text(stringResource(DesignSystemR.string.file_name)) },
+                singleLine = true,
+                isError = isNameInvalid,
+                supportingText = if (isNameInvalid) {
+                    { Text(stringResource(DesignSystemR.string.picker_invalid_file_name)) }
+                } else null,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = currentPath,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onCancel) {
+                    Text(stringResource(DesignSystemR.string.cancel))
+                }
+                Button(
+                    onClick = onSave,
+                    enabled = canSave,
+                ) {
+                    Text(stringResource(DesignSystemR.string.save))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerDirectoryBottomBar(
+    currentPath: String,
+    canPick: Boolean,
+    showLocalStorageHint: Boolean,
+    onCancel: () -> Unit,
+    onUseFolder: () -> Unit,
+) {
+    Surface(
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = currentPath,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (showLocalStorageHint) {
+                Text(
+                    text = stringResource(DesignSystemR.string.picker_local_storage_required),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onCancel) {
+                    Text(stringResource(DesignSystemR.string.cancel))
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = onUseFolder,
+                    enabled = canPick,
+                ) {
+                    Text(stringResource(DesignSystemR.string.use_this_folder))
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BrowserTopBar(
+    title: String,
+    pickerActive: Boolean,
+    onCancelPicker: () -> Unit,
     onMenuClick: () -> Unit, onSearchClick: () -> Unit, onSortClick: () -> Unit,
     onViewToggle: () -> Unit, onToggleHidden: () -> Unit, onToggleColumn: (FileColumn) -> Unit,
     onNewFolder: () -> Unit, canCreateFolder: Boolean, viewMode: ViewMode, visibleColumns: Set<FileColumn>, showHidden: Boolean,
@@ -565,24 +946,32 @@ private fun BrowserTopBar(
     dualPaneEnabled: Boolean, canExtract: Boolean, onToggleDualPane: () -> Unit, onExtractAll: () -> Unit,
 ) {
     TopAppBar(
-        title = { Text(stringResource(DesignSystemR.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = { IconButton(onClick = onMenuClick) { Icon(Icons.Filled.Menu, stringResource(DesignSystemR.string.menu)) } },
         actions = {
-            if (insideArchive) {
-                IconButton(onClick = onExtractAll, enabled = canExtract) { Icon(Icons.Filled.Unarchive, stringResource(DesignSystemR.string.extract_all)) }
+            if (!pickerActive) {
+                if (insideArchive) {
+                    IconButton(onClick = onExtractAll, enabled = canExtract) { Icon(Icons.Filled.Unarchive, stringResource(DesignSystemR.string.extract_all)) }
+                }
+                if (canPaste) { IconButton(onClick = onPaste) { Icon(Icons.Filled.ContentPaste, stringResource(DesignSystemR.string.paste)) } }
+                IconButton(onClick = onSearchClick) { Icon(Icons.Filled.Search, stringResource(DesignSystemR.string.search)) }
+                CastRouteButton()
             }
-            if (canPaste) { IconButton(onClick = onPaste) { Icon(Icons.Filled.ContentPaste, stringResource(DesignSystemR.string.paste)) } }
-            IconButton(onClick = onSearchClick) { Icon(Icons.Filled.Search, stringResource(DesignSystemR.string.search)) }
-            CastRouteButton()
             IconButton(onClick = onSortClick) { Icon(Icons.AutoMirrored.Filled.Sort, stringResource(DesignSystemR.string.sort)) }
             IconButton(onClick = onViewToggle) {
                 Icon(if (viewMode == ViewMode.LIST) Icons.Filled.GridView else Icons.Filled.ViewList, stringResource(DesignSystemR.string.toggle_view))
             }
-            IconButton(onClick = onToggleDualPane) {
-                Icon(
-                    Icons.Filled.ViewColumn,
-                    stringResource(if (dualPaneEnabled) DesignSystemR.string.close_dual_pane else DesignSystemR.string.open_dual_pane),
-                )
+            if (!pickerActive) {
+                IconButton(onClick = onToggleDualPane) {
+                    Icon(
+                        Icons.Filled.ViewColumn,
+                        stringResource(if (dualPaneEnabled) DesignSystemR.string.close_dual_pane else DesignSystemR.string.open_dual_pane),
+                    )
+                }
+            } else {
+                IconButton(onClick = onCancelPicker) {
+                    Icon(Icons.Filled.Close, stringResource(DesignSystemR.string.cancel))
+                }
             }
             var moreExpanded by remember { mutableStateOf(false) }
             IconButton(onClick = { moreExpanded = true }) { Icon(Icons.Filled.MoreVert, stringResource(DesignSystemR.string.more)) }
