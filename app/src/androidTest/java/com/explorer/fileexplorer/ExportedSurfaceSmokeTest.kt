@@ -84,6 +84,39 @@ class ExportedSurfaceSmokeTest {
         assertNotNull(resolvePicker(Intent.ACTION_OPEN_DOCUMENT))
         assertNotNull(resolvePicker(Intent.ACTION_CREATE_DOCUMENT))
         assertNotNull(resolvePicker(Intent.ACTION_GET_CONTENT))
+        assertTrue(
+            packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    type = "*/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                },
+                PackageManager.MATCH_ALL,
+            ).any { it.activityInfo.name == mainActivity.name },
+        )
+        assertTrue(
+            packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    type = "*/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                },
+                PackageManager.MATCH_ALL,
+            ).any { it.activityInfo.name == mainActivity.name },
+        )
+        assertTrue(
+            packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_GET_CONTENT).apply {
+                    type = "*/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                },
+                PackageManager.MATCH_ALL,
+            ).any { it.activityInfo.name == mainActivity.name },
+        )
+        assertTrue(
+            packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),
+                PackageManager.MATCH_ALL,
+            ).any { it.activityInfo.name == mainActivity.name },
+        )
     }
 
     @Test
