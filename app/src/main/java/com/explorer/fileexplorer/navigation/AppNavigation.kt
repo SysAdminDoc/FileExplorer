@@ -1,5 +1,6 @@
 package com.explorer.fileexplorer.navigation
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -27,6 +28,9 @@ import com.explorer.fileexplorer.feature.browser.ShizukuScreen
 import com.explorer.fileexplorer.feature.browser.RootModulesScreen
 
 object Routes {
+    /** Percent-encodes one route argument; Navigation decodes it once when the screen opens. */
+    private fun routeArg(value: String): String = Uri.encode(value)
+
     const val BROWSER = "browser"
     const val BROWSER_AT_PATH = "browser/{path}"
     const val SEARCH = "search"
@@ -48,12 +52,12 @@ object Routes {
     const val TRANSFERS = "transfers"
     const val ROOT_MODULES = "root-modules"
 
-    fun editorRoute(filePath: String) = "editor/${java.net.URLEncoder.encode(filePath, "UTF-8")}"
-    fun hexEditorRoute(filePath: String) = "hex/${java.net.URLEncoder.encode(filePath, "UTF-8")}"
-    fun previewRoute(filePath: String) = "preview/${java.net.URLEncoder.encode(filePath, "UTF-8")}"
-    fun browserAtPath(path: String) = "browser/${java.net.URLEncoder.encode(path, "UTF-8")}"
+    fun editorRoute(filePath: String) = "editor/${routeArg(filePath)}"
+    fun hexEditorRoute(filePath: String) = "hex/${routeArg(filePath)}"
+    fun previewRoute(filePath: String) = "preview/${routeArg(filePath)}"
+    fun browserAtPath(path: String) = "browser/${routeArg(path)}"
     fun savedSearchRoute(query: String, scopePath: String, useRegex: Boolean) =
-        "search/saved/${java.net.URLEncoder.encode(query, "UTF-8")}/${java.net.URLEncoder.encode(scopePath, "UTF-8")}/$useRegex"
+        "search/saved/${routeArg(query)}/${routeArg(scopePath)}/$useRegex"
 }
 
 @Composable
@@ -92,9 +96,7 @@ fun AppNavigation(
             arguments = listOf(navArgument("path") { type = NavType.StringType }),
         ) { backStackEntry ->
             BrowserScreen(
-                initialPath = java.net.URLDecoder.decode(
-                    backStackEntry.arguments?.getString("path") ?: "", "UTF-8",
-                ),
+                initialPath = backStackEntry.arguments?.getString("path") ?: "",
                 onOpenSearch = { navController.navigate(Routes.SEARCH) },
                 onOpenSavedSearch = { search ->
                     navController.navigate(Routes.savedSearchRoute(search.query, search.scopePath, search.useRegex))
@@ -134,12 +136,8 @@ fun AppNavigation(
             ),
         ) { backStackEntry ->
             SearchScreen(
-                currentPath = java.net.URLDecoder.decode(
-                    backStackEntry.arguments?.getString("scopePath") ?: "", "UTF-8",
-                ),
-                initialQuery = java.net.URLDecoder.decode(
-                    backStackEntry.arguments?.getString("query") ?: "", "UTF-8",
-                ),
+                currentPath = backStackEntry.arguments?.getString("scopePath") ?: "",
+                initialQuery = backStackEntry.arguments?.getString("query") ?: "",
                 initialUseRegex = backStackEntry.arguments?.getBoolean("useRegex") ?: false,
                 onNavigateBack = { navController.popBackStack() },
                 onNavigateToFolder = { navController.popBackStack() },
@@ -175,8 +173,7 @@ fun AppNavigation(
             route = Routes.EDITOR,
             arguments = listOf(navArgument("filePath") { type = NavType.StringType }),
         ) { backStackEntry ->
-            val filePath = java.net.URLDecoder.decode(
-                backStackEntry.arguments?.getString("filePath") ?: "", "UTF-8")
+            val filePath = backStackEntry.arguments?.getString("filePath") ?: ""
             EditorScreen(filePath = filePath, onNavigateBack = { navController.popBackStack() })
         }
 
@@ -184,8 +181,7 @@ fun AppNavigation(
             route = Routes.HEX_EDITOR,
             arguments = listOf(navArgument("filePath") { type = NavType.StringType }),
         ) { backStackEntry ->
-            val filePath = java.net.URLDecoder.decode(
-                backStackEntry.arguments?.getString("filePath") ?: "", "UTF-8")
+            val filePath = backStackEntry.arguments?.getString("filePath") ?: ""
             HexEditorScreen(filePath = filePath, onNavigateBack = { navController.popBackStack() })
         }
 
@@ -193,8 +189,7 @@ fun AppNavigation(
             route = Routes.PREVIEW,
             arguments = listOf(navArgument("filePath") { type = NavType.StringType }),
         ) { backStackEntry ->
-            val filePath = java.net.URLDecoder.decode(
-                backStackEntry.arguments?.getString("filePath") ?: "", "UTF-8")
+            val filePath = backStackEntry.arguments?.getString("filePath") ?: ""
             DocumentPreviewScreen(filePath = filePath, onNavigateBack = { navController.popBackStack() })
         }
     }
