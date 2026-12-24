@@ -404,6 +404,7 @@ class BrowserViewModel @Inject constructor(
             val repo = repoFactory.getRepository(path)
             val capabilityMatrix = repo.capabilityMatrix(path)
             diagnosticLog.logCapabilities(capabilityMatrix)
+            val previousCapabilityMatrix = _state.value.capabilityMatrix
             _state.update { it.copy(capabilityMatrix = capabilityMatrix) }
             try {
                 repo.listFiles(path).collect { files ->
@@ -427,9 +428,21 @@ class BrowserViewModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _state.update { it.copy(isLoading = false, error = "Unable to open folder: ${error.message}") }
+                // The previous folder stays on screen, so the tab and capabilities go back to it.
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        error = "Unable to open folder: ${error.message}",
+                        tabs = updateTabPath(it.tabs, it.selectedTabIndex, it.currentPath),
+                        capabilityMatrix = previousCapabilityMatrix,
+                    )
+                }
             }
         }
+    }
+
+    fun dismissError() {
+        _state.update { it.copy(error = null) }
     }
 
     fun toggleDualPane() {
@@ -507,7 +520,11 @@ class BrowserViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(secondaryIsLoading = false, secondaryError = "Unable to open folder: ${e.message}")
+                    it.copy(
+                        secondaryIsLoading = false,
+                        secondaryError = "Unable to open folder: ${e.message}",
+                        secondaryTabs = updateTabPath(it.secondaryTabs, it.secondarySelectedTabIndex, it.secondaryPath),
+                    )
                 }
             }
         }

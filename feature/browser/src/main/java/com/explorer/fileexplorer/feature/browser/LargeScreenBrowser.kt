@@ -360,6 +360,9 @@ private fun LargeFilePane(
             onReorder = onReorderTabs,
         )
         BreadcrumbBar(currentPath = state.currentPath, onNavigate = onNavigate)
+        if (FolderErrorPolicy.placement(state.files.isEmpty(), state.isLoading, state.error) == FolderErrorPlacement.BANNER) {
+            FolderErrorBanner(state.error.orEmpty(), onDismiss = null)
+        }
         PullToRefreshBox(
             isRefreshing = state.isLoading,
             onRefresh = onRefresh,

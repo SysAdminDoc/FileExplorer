@@ -257,6 +257,9 @@ private fun PanePanel(
             }
         }
 
+        if (FolderErrorPolicy.placement(files.isEmpty(), isLoading, error) == FolderErrorPlacement.BANNER) {
+            FolderErrorBanner(error.orEmpty(), onDismiss = null)
+        }
         PullToRefreshBox(
             isRefreshing = isLoading,
             onRefresh = onRefresh,

@@ -406,6 +406,10 @@ fun BrowserScreen(
                     )
                 } else {
                     // File list
+                    val errorPlacement = FolderErrorPolicy.placement(state.files.isEmpty(), state.isLoading, state.error)
+                    if (errorPlacement == FolderErrorPlacement.BANNER) {
+                        FolderErrorBanner(state.error.orEmpty(), onDismiss = viewModel::dismissError)
+                    }
                     PullToRefreshBox(isRefreshing = state.isLoading, onRefresh = viewModel::refresh,
                         modifier = Modifier.fillMaxSize()) {
                         if (state.files.isEmpty() && !state.isLoading) {
