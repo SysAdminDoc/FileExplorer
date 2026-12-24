@@ -2,7 +2,11 @@ package com.explorer.fileexplorer.core.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -10,6 +14,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -71,20 +76,29 @@ fun FileListItem(
     val swipeLeftLabel = stringResource(DesignSystemR.string.swipe_left)
     val swipeRightLabel = stringResource(DesignSystemR.string.swipe_right)
 
+    // TV remotes and keyboards move focus between rows; show where it is.
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
     val backgroundColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-        else MaterialTheme.colorScheme.surface,
+        targetValue = when {
+            focused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+            else -> MaterialTheme.colorScheme.surface
+        },
         label = "selection_bg",
     )
 
     Surface(
         color = backgroundColor,
+        border = if (focused) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .then(swipeModifier)
                 .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
                     onClickLabel = stringResource(DesignSystemR.string.open),
                     onLongClickLabel = stringResource(DesignSystemR.string.select),
                     role = Role.Button,

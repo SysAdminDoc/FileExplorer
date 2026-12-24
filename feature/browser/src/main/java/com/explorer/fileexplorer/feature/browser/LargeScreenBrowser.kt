@@ -3,7 +3,6 @@ package com.explorer.fileexplorer.feature.browser
 import android.view.MotionEvent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,7 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -65,16 +66,27 @@ internal fun LargeScreenBrowserContent(
 ) {
     var previewItem by remember { mutableStateOf<FileItem?>(null) }
     var contextItem by remember { mutableStateOf<FileItem?>(null) }
-    val focusRequester = remember { FocusRequester() }
+    val firstFileFocus = remember { FocusRequester() }
+    val inputModeManager = LocalInputModeManager.current
+    val hasFiles = state.files.isNotEmpty()
 
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
     LaunchedEffect(state.currentPath) { previewItem = null }
+    // With a TV remote or keyboard, put focus on the first file of each folder so the D-pad has a
+    // starting point. Touch screens skip this so no row lights up after a tap.
+    LaunchedEffect(state.currentPath, hasFiles) {
+        if (hasFiles && inputModeManager.inputMode == InputMode.Keyboard) {
+            withFrameNanos { }
+            try {
+                firstFileFocus.requestFocus()
+            } catch (error: IllegalStateException) {
+                // The list hasn't placed its first row yet; focus can still be moved by hand.
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .focusRequester(focusRequester)
-            .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when {
@@ -93,10 +105,6 @@ internal fun LargeScreenBrowserContent(
                     }
                     event.key == Key.F5 -> {
                         onRefresh()
-                        true
-                    }
-                    event.key == Key.DirectionUp && !state.selectionMode -> {
-                        onNavigateUp()
                         true
                     }
                     else -> false
@@ -120,7 +128,8 @@ internal fun LargeScreenBrowserContent(
                 state = state,
                 onNavigate = onNavigate,
                 onSelectItem = { item ->
-                    if (state.selectionMode || item.isDirectory) onOpenItem(item)
+                    // A second click (or OK on a remote) on the previewed file opens it.
+                    if (state.selectionMode || item.isDirectory || item.path == previewItem?.path) onOpenItem(item)
                     else previewItem = item
                 },
                 onOpenItem = onOpenItem,
@@ -131,6 +140,7 @@ internal fun LargeScreenBrowserContent(
                 onRefresh = onRefresh,
                 onContextMenu = { contextItem = it },
                 previewPath = previewItem?.path,
+                firstFileFocus = firstFileFocus,
                 onSelectTab = onSelectTab,
                 onCloseTab = onCloseTab,
                 onAddTab = onAddTab,
@@ -140,6 +150,7 @@ internal fun LargeScreenBrowserContent(
             LargePreviewPane(
                 modifier = Modifier.width(320.dp),
                 item = previewItem,
+                onOpen = onOpenItem,
             )
         }
 
@@ -324,6 +335,7 @@ private fun LargeFilePane(
     onRefresh: () -> Unit,
     onContextMenu: (FileItem) -> Unit,
     previewPath: String?,
+    firstFileFocus: FocusRequester,
     onSelectTab: (Int) -> Unit,
     onCloseTab: (Int) -> Unit,
     onAddTab: () -> Unit,
@@ -382,6 +394,7 @@ private fun LargeFilePane(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         gridItems(state.files, key = { it.path }) { item ->
+                            val focusModifier = if (item.path == state.files.first().path) Modifier.focusRequester(firstFileFocus) else Modifier
                             FileGridItem(
                                 item = item,
                                 isSelected = item.path == previewPath || item.path in state.selectedItems,
@@ -389,7 +402,7 @@ private fun LargeFilePane(
                                 visibleColumns = state.visibleColumns,
                                 onClick = { onSelectItem(item) },
                                 onLongClick = { onLongClick(item) },
-                                modifier = Modifier
+                                modifier = focusModifier
                                     .border(
                                         width = if (item.path == previewPath) 1.dp else 0.dp,
                                         color = MaterialTheme.colorScheme.primary,
@@ -407,6 +420,7 @@ private fun LargeFilePane(
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(state.files, key = { it.path }) { item ->
+                            val focusModifier = if (item.path == state.files.first().path) Modifier.focusRequester(firstFileFocus) else Modifier
                             FileListItem(
                                 item = item,
                                 isSelected = item.path == previewPath || item.path in state.selectedItems,
@@ -418,7 +432,7 @@ private fun LargeFilePane(
                                 directorySizeUnavailable = item.path in state.directorySizesUnavailable,
                                 onClick = { onSelectItem(item) },
                                 onLongClick = { onLongClick(item) },
-                                modifier = Modifier
+                                modifier = focusModifier
                                     .border(
                                         width = if (item.path == previewPath) 1.dp else 0.dp,
                                         color = MaterialTheme.colorScheme.primary,
@@ -443,6 +457,7 @@ private fun LargeFilePane(
 private fun LargePreviewPane(
     modifier: Modifier,
     item: FileItem?,
+    onOpen: (FileItem) -> Unit,
 ) {
     Surface(
         modifier = modifier.fillMaxHeight(),
@@ -465,13 +480,13 @@ private fun LargePreviewPane(
                 }
             }
         } else {
-            FilePreview(item)
+            FilePreview(item, onOpen = { onOpen(item) })
         }
     }
 }
 
 @Composable
-private fun FilePreview(item: FileItem) {
+private fun FilePreview(item: FileItem, onOpen: () -> Unit) {
     var textPreview by remember(item.path) { mutableStateOf<String?>(null) }
     LaunchedEffect(item.path) {
         textPreview = if (item.isText && item.size <= MAX_TEXT_PREVIEW_BYTES && !item.path.contains("://")) {
@@ -503,6 +518,12 @@ private fun FilePreview(item: FileItem) {
             Spacer(Modifier.height(12.dp))
         }
         Text(item.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(12.dp))
+        FilledTonalButton(onClick = onOpen) {
+            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(DesignSystemR.string.open))
+        }
         Spacer(Modifier.height(12.dp))
         PreviewProperty("Type", if (item.isDirectory) "Folder" else item.mimeType)
         PreviewProperty("Size", item.displaySize)
