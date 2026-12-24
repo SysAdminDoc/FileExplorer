@@ -47,6 +47,22 @@ class MediaFilesTest {
     }
 
     @Test
+    fun defaultSubtitleFollowsTheDeviceLanguageThenAnUntaggedFile() {
+        val tagged = listOf(
+            SidecarSubtitle("clip.de.vtt", SubtitleFormat.VTT, "de"),
+            SidecarSubtitle("clip.en.srt", SubtitleFormat.SRT, "en"),
+            SidecarSubtitle("clip.pt-BR.srt", SubtitleFormat.SRT, "pt-BR"),
+        )
+        val withUntagged = listOf(SidecarSubtitle("clip.srt", SubtitleFormat.SRT, null)) + tagged
+
+        assertEquals(1, MediaFiles.defaultSubtitleIndex(tagged, "en"))
+        assertEquals(2, MediaFiles.defaultSubtitleIndex(tagged, "pt"))
+        assertEquals(0, MediaFiles.defaultSubtitleIndex(withUntagged, "fr"))
+        assertEquals(0, MediaFiles.defaultSubtitleIndex(tagged, "fr"))
+        assertEquals(-1, MediaFiles.defaultSubtitleIndex(emptyList(), "en"))
+    }
+
+    @Test
     fun sidecarSubtitlesMatchTheVideoNameAndReadTheLanguage() {
         val video = File("/videos/Movie.Night.mkv")
         val names = listOf(

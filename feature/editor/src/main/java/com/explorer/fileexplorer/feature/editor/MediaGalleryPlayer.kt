@@ -110,6 +110,7 @@ internal class GalleryPlayerState(context: Context) : Player.Listener {
     @AndroidOptIn(UnstableApi::class)
     fun open(file: File, subtitles: List<SidecarSubtitle>) {
         val folder = file.parentFile
+        val defaultSubtitle = MediaFiles.defaultSubtitleIndex(subtitles, Locale.getDefault().language)
         val item = MediaItem.Builder()
             .setUri(Uri.fromFile(file))
             .setMediaId(file.path)
@@ -119,7 +120,7 @@ internal class GalleryPlayerState(context: Context) : Player.Listener {
                         .setMimeType(subtitle.format.mimeType())
                         .setLanguage(subtitle.language)
                         .setLabel(subtitle.fileName)
-                        .setSelectionFlags(if (index == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                        .setSelectionFlags(if (index == defaultSubtitle) C.SELECTION_FLAG_DEFAULT else 0)
                         .build()
                 },
             )

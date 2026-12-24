@@ -91,6 +91,18 @@ object MediaFiles {
             SidecarSubtitle(name, format, language)
         }.sortedWith(compareBy({ it.language != null }, { it.fileName.lowercase() }))
     }
+
+    /**
+     * Which of [subtitles] starts switched on: one in the device's language, else one with no
+     * language tag, else the first. -1 when there are none.
+     */
+    fun defaultSubtitleIndex(subtitles: List<SidecarSubtitle>, deviceLanguage: String): Int {
+        if (subtitles.isEmpty()) return -1
+        val matching = subtitles.indexOfFirst { it.language?.substringBefore('-').equals(deviceLanguage, ignoreCase = true) }
+        if (matching >= 0) return matching
+        val untagged = subtitles.indexOfFirst { it.language == null }
+        return if (untagged >= 0) untagged else 0
+    }
 }
 
 /** Plain text for photo and video details. */
