@@ -84,10 +84,10 @@ Android 11 and newer require All Files Access for a traditional file manager to 
 | Root folders | A rooted device with a supported root manager |
 | Android/data and Android/obb | A separately running Shizuku or Sui service |
 | USB storage | A connected drive and a one-time Android folder grant |
-| Google Drive, Dropbox, OneDrive | A build configured with the provider's OAuth client credentials |
+| Google Drive, Dropbox, OneDrive | Not available yet, since sign-in is still being built |
 | Chromecast | Google Cast services and a receiver on the same network |
 
-The public APK does not contain production cloud client secrets. Cloud entries remain visibly unavailable until a configured build can launch the real provider sign-in flow.
+Cloud sign-in isn't built yet, so the Google Drive, Dropbox and OneDrive entries show as unavailable. The provider clients can already list, transfer and refresh tokens. Sign-in needs registered app IDs and the sign-in flow, and both are on the roadmap.
 
 ## Privacy and security
 

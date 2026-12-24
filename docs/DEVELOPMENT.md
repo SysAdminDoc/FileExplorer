@@ -78,7 +78,7 @@ Filesystem providers can implement list, info, exists, copy, move, delete, creat
 
 ## Cloud configuration
 
-The default build includes provider clients but no production OAuth identity. A configured build must supply its own provider registration through an external secret mechanism.
+The provider clients can list, transfer, read quota and refresh tokens, but none of them has a sign-in flow yet. `getAuthIntent()` returns null and the build has no client ID fields. Adding the sign-in (OAuth 2.0 with PKCE, no client secret in the APK) is a ROADMAP.md item, and it needs these registrations first.
 
 - Google Drive needs an Android OAuth client that matches the package and signing certificate.
 - Dropbox needs an app registration and external app key.
