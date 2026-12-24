@@ -542,4 +542,19 @@
     <string name="media_detail_location">Location</string>
     <string name="media_detail_duration">Duration</string>
     <string name="media_detail_bitrate">Bitrate</string>
+    <string name="select_file">Select file</string>
+    <string name="select_files">Select files</string>
+    <string name="save_file">Save file</string>
+    <string name="use_this_folder">Use this folder</string>
+    <string name="file_name">File name</string>
+    <string name="tap_files_to_select">Tap files to select</string>
+    <string name="tap_a_file_to_select">Tap a file to select</string>
+    <string name="select_n_files">Select (%1$d)</string>
+    <string name="picker_local_storage_required">Open a folder inside local storage to select it</string>
+    <string name="picker_local_files_only">Only local files can be selected</string>
+    <string name="picker_type_mismatch">This file does not match the requested type</string>
+    <string name="picker_invalid_file_name">Enter a valid file name</string>
+    <string name="picker_saved_as">That name was taken, so it\'s saved as %1$s</string>
+    <string name="picker_create_failed">Unable to create file: %1$s</string>
+    <string name="picker_return_failed">Unable to share selected item</string>
 </resources>

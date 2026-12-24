@@ -48,6 +48,8 @@ import java.io.File
 @Composable
 internal fun LargeScreenBrowserContent(
     state: BrowserUiState,
+    isPickerActive: Boolean = false,
+    isItemEnabled: (FileItem) -> Boolean = { true },
     onNavigate: (String) -> Unit,
     onOpenItem: (FileItem) -> Unit,
     onLongClick: (FileItem) -> Unit,
@@ -126,10 +128,11 @@ internal fun LargeScreenBrowserContent(
             LargeFilePane(
                 modifier = Modifier.weight(1f),
                 state = state,
+                isItemEnabled = isItemEnabled,
                 onNavigate = onNavigate,
                 onSelectItem = { item ->
                     // A second click (or OK on a remote) on the previewed file opens it.
-                    if (state.selectionMode || item.isDirectory || item.path == previewItem?.path) onOpenItem(item)
+                    if (isPickerActive || state.selectionMode || item.isDirectory || item.path == previewItem?.path) onOpenItem(item)
                     else previewItem = item
                 },
                 onOpenItem = onOpenItem,
@@ -325,6 +328,7 @@ private fun LargePlaceItem(
 private fun LargeFilePane(
     modifier: Modifier,
     state: BrowserUiState,
+    isItemEnabled: (FileItem) -> Boolean,
     onNavigate: (String) -> Unit,
     onSelectItem: (FileItem) -> Unit,
     onOpenItem: (FileItem) -> Unit,
@@ -399,6 +403,7 @@ private fun LargeFilePane(
                                 item = item,
                                 isSelected = item.path == previewPath || item.path in state.selectedItems,
                                 selectionMode = state.selectionMode,
+                                enabled = isItemEnabled(item),
                                 visibleColumns = state.visibleColumns,
                                 onClick = { onSelectItem(item) },
                                 onLongClick = { onLongClick(item) },
@@ -425,6 +430,7 @@ private fun LargeFilePane(
                                 item = item,
                                 isSelected = item.path == previewPath || item.path in state.selectedItems,
                                 selectionMode = state.selectionMode,
+                                enabled = isItemEnabled(item),
                                 compact = state.compactDensity,
                                 visibleColumns = state.visibleColumns,
                                 showDirectorySizes = state.showDirectorySizes,

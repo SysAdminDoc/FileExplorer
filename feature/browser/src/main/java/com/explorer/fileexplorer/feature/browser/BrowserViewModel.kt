@@ -982,6 +982,7 @@ class BrowserViewModel @Inject constructor(
     fun toggleSelection(path: String) {
         _state.update { s -> val n = s.selectedItems.toMutableSet(); if (path in n) n.remove(path) else n.add(path); s.copy(selectedItems = n) }
     }
+    fun selectPaths(paths: Set<String>) { _state.update { it.copy(selectedItems = paths) } }
     fun selectAll() { _state.update { s -> s.copy(selectedItems = s.files.map { it.path }.toSet()) } }
     fun clearSelection() { _state.update { it.copy(selectedItems = emptySet()) } }
 
