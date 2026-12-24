@@ -35,13 +35,37 @@ internal object ImageRotation {
     /** JPEGs only change their orientation tag, so the picture itself is never recompressed. */
     private fun rotateJpeg(file: File): RotationResult = try {
         val exif = ExifInterface(file)
-        exif.rotate(90)
+        val current = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED)
+        exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientationAfterClockwiseTurn(current).toString())
         exif.saveAttributes()
         RotationResult.SAVED
     } catch (error: IOException) {
         RotationResult.FAILED
     } catch (error: SecurityException) {
         RotationResult.FAILED
+    }
+
+    /**
+     * The EXIF orientation a quarter turn clockwise from [current]. A missing or undefined (0) tag means
+     * the picture is shown as stored, so it turns to 90 degrees; ExifInterface.rotate() would write 0 back
+     * and the picture would never turn.
+     */
+    fun orientationAfterClockwiseTurn(current: Int): Int {
+        val plain = intArrayOf(
+            ExifInterface.ORIENTATION_NORMAL,
+            ExifInterface.ORIENTATION_ROTATE_90,
+            ExifInterface.ORIENTATION_ROTATE_180,
+            ExifInterface.ORIENTATION_ROTATE_270,
+        )
+        val mirrored = intArrayOf(
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL,
+            ExifInterface.ORIENTATION_TRANSVERSE,
+            ExifInterface.ORIENTATION_FLIP_VERTICAL,
+            ExifInterface.ORIENTATION_TRANSPOSE,
+        )
+        plain.indexOf(current).takeIf { it >= 0 }?.let { return plain[(it + 1) % 4] }
+        mirrored.indexOf(current).takeIf { it >= 0 }?.let { return mirrored[(it + 1) % 4] }
+        return ExifInterface.ORIENTATION_ROTATE_90
     }
 
     private fun reencode(file: File, format: Bitmap.CompressFormat): RotationResult {
