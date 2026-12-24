@@ -1,417 +1,253 @@
-# FileExplorer Research Refresh
+# Research — FileExplorer
 
-Research date: 2026-08-08
-Repository state reviewed: `main` at `06cd99b` (`chore: release v1.5.0`)
-Scope: exhaustive repository and external research for the next roadmap slice. This pass is research-only: it does not implement code, change product behavior, commit, or push.
+Date: 2026-12-24 — replaces all prior research.
 
-The repository is the source of truth for implementation status. Claims inherited from the older roadmap or research file were rechecked against the current checkout and are not repeated when the code no longer supports them.
+Reviewed: `main` at `6492cdc` (v1.6.2, versionCode 22), the uncommitted working tree as it stood on 2026-12-24 01:44 EST, the published `FileExplorer-v1.6.2.apk` (opened and listed entry by entry), all open issues and pull requests, and the external sources listed at the end. Times from GitHub and Maven are converted from UTC to US Eastern.
+
+Confidence labels: **Verified** (read in code, in the shipped APK, or on the cited page), **Likely** (follows from verified facts, not exercised on a device), **Assumption**, **Needs live validation**.
 
 ## Executive Summary
 
-FileExplorer v1.5.0 is an unusually broad Android file-management shell: 19 Gradle modules cover local and SAF storage, root access, four network protocols, three cloud adapters, archives, previews, an editor, app inspection, tags and collections, a transfer service, a DocumentsProvider, a LAN share server, security features, plugins, large-screen layouts, and Android intent surfaces. Its strongest strategic position is a modern Compose/Material 3 architecture with a permissive license and a broad local-to-remote feature map.
+FileExplorer v1.6.2 is a 19-module Kotlin/Compose file manager covering local storage, USB through SAF, root (libsu), Android/data through Shizuku, SMB/SFTP/FTP/WebDAV, cloud adapters that wait on credentials, archives, viewers, a vault, a LAN share server, a plugin API and automation broadcasts. It ships only as a sideloaded APK on GitHub Releases: 9 releases, 5,689 asset downloads, 5,064 of them v1.6.2; 74 stars, 9 forks. All four open issues (APK install, viewers, the Shizuku hang, TV) already have work in the uncommitted tree. The largest risks are elsewhere and none of them is on the tracker: an exported, permission-less automation broadcast that lets any installed app drive copy, move and overwrite with this app's all-files access; two bundled libraries with published High and Critical advisories; a Zstandard feature that ships Windows and macOS binaries but no Android one; backup rules that miss the files they name; a WebDAV client that cannot reach most self-hosted servers; and a Gradle wrapper five patch releases behind a line that received two Critical advisories in the last seven weeks. Competitor activity in the last six months sits in the same three places users asked about here: Shizuku access, package installation including split containers, and TV remote control.
 
-The next work should be safety- and truthfulness-led rather than another feature sweep. The largest risks are concentrated at boundaries where a plausible UI currently exposes a weaker implementation:
+Top opportunities, in order:
 
-- Archive extraction now applies one canonical path, entry-count, depth, and uncompressed-byte policy to ZIP, 7z, TAR, and RAR paths, with staged output and fail-closed commit behavior. The shared policy must remain covered as additional archive formats or selection behaviors are added.
-- SFTP copy and move now use SSHJ-native transfers/rename, literal remote path segments, bounded socket timeouts, cancellation checks, staging cleanup, and post-operation type/size verification. The shared provider contract now carries capabilities plus typed, redacted error context across adapters.
-- The browser's secure-delete setting now queries a repository capability before permanent deletion. Local Java-file deletion is labeled best effort, while root, SAF, network, USB, and plugin providers default to delete-only semantics instead of implying overwrite guarantees.
-- Cloud UI and README claims now reflect the live authentication boundary. All built-in providers are registered, the screen has an Activity Result sign-in/cancel/failure path, and the UI labels unconfigured providers instead of launching placeholder intents. Provider-specific auth intents and production credential/OAuth configuration remain owner-gated.
-- The vault is now an end-to-end local workflow: browser selection requires biometric/device-credential authentication, payloads use opaque IDs and AES-GCM with a separate Keystore alias, the encrypted index hides filenames, sessions gate listing/restore/delete, operations use staged atomic replacement, and `.vault/` remains excluded from backup. The supported scope is regular local files; provider-backed paths remain outside the vault contract.
-- Transfer queue state is now Room-backed with startup recovery and an explicit foreground monitor; the separate automation service remains `START_NOT_STICKY` by design and is still a one-shot path.
-- Network/cloud failures no longer use success-shaped empty, zero, or checksum defaults for the covered adapters. Capability declarations, typed provider/operation/status/retryability errors, UI failure handling, and bounded redacted diagnostics are now in place; protocol-specific failure-injection coverage remains part of the later regression work.
-- The share server now stores its password through the Keystore-backed credential cipher, binds to loopback by default with an explicit plaintext-LAN acknowledgement, and enforces bounded connections, uploads, temporary storage, headers, listings, and request rates. HTTP Basic and FTP credentials remain plaintext on the wire until a future TLS mode exists.
-- Plugin discovery now exposes a visible Settings trust state. Approval is bound to the exact service component and current SHA-256 signing certificate; revocation, declared-capability checks, fail-closed protocol negotiation, bounded IPC, binder-death recovery, and path-free audit events keep unapproved or misbehaving services out of the repository path. A future catalog would still need separate provenance and update policy.
-- The initial JVM baseline failure was a stale `ConnectionManagerTest` constructor call that omitted the required `diagnosticLog` parameter. The logger no longer carries an unused `Context` dependency, the tests now supply the real logger, and the full JVM suite passes with the documented Android Studio JBR; migration, native RAR fixture, and adapter-contract coverage remain open.
-
-The recommended sequence is therefore:
-
-1. Keep the green, trustworthy verification baseline and close the remaining destructive-delete safety gap.
-2. Make cloud, vault, network capabilities, diagnostics, transfers, sharing, plugins, and imports truthful and durable.
-3. Add accessibility/localization, migration, DocumentsProvider, dependency, and Android policy quality gates.
-4. Only then invest in optional offline indexing, multi-user semantics, local discovery, duplicate analysis, and broader provider breadth.
-
-The harvest produced 112 candidate ideas across 11 themes. After deduplication against the live roadmap and `Roadmap_Blocked.md`, they reduce to 0 Now/P0 items, 11 Next/P1 items, 7 Later/P2 items, 4 P3 discovery items, 8 under-consideration ideas, and 8 rejected ideas. Existing completed work includes URI routing, search streaming, predictive back, FGS timeout handling, signing-secret externalization, explicit Room migrations, secure credential storage, host-key verification, cloud streaming, diagnostics export, compact density, and settings/bookmarks import/export. It is not re-added as unfinished work.
+1. Gate the automation broadcast behind an opt-in switch, a per-install token and path scoping (P0).
+2. Raise junrar past 7.6.0 and BouncyCastle past 1.84 (P1).
+3. Switch zstd-jni to its Android AAR and strip desktop natives and unused BouncyCastle tables — about 3.17 MB of an 8.37 MB payload (P1).
+4. Point the backup exclusions at the real DataStore path and add device-transfer rules (P1).
+5. Make WebDAV usable against self-hosted servers: per-connection HTTP opt-in and certificate fingerprint trust (P1).
+6. Narrow the FileProvider from `/` to the storage mounts and a staging folder (P1).
+7. Handle a Shizuku UserService that never binds (Shizuku 13.6.0 on some Android 16/17 ROMs) and a shell user that some Android 16 builds deny, then replace `ls` parsing with a structured AIDL file service (P1, P2).
+8. Move the Gradle wrapper to 8.14.9 with a pinned checksum (P1).
+9. Prepare for targetSdk 37: local-network runtime permission across every LAN feature, AGP 9.2+ for compileSdk 37, network transfers as user-initiated data transfer jobs (P2).
+10. Reach features with cross-project demand: any DocumentsProvider as a storage location, split-APK containers, share target and "Open with", a manual update check (P2).
 
 ## Product Map
 
-### User and product surface
-
-| Surface | Current shape | Verified status | Main gap |
-|---|---|---|---|
-| Local, SAF, USB, and root browsing | Repository factory resolves local/root/SAF/USB and provider-backed paths; browser supports tabs, dual-pane/large-screen layouts, recent locations, tags, collections, trash, previews, and intents | Strong foundation with shared capability/error contracts | Root metadata is approximate and some operations remain shell-based; full boundary coverage is still open |
-| SMB, SFTP, FTP, and WebDAV | Network adapters are present and registered at app startup | Protocol code, per-provider capabilities, typed failures, known-host verification, and native staged SFTP copy/move are implemented | Protocol-specific failure injection and advanced remote operation semantics remain open |
-| Google Drive, Dropbox, and OneDrive | Provider implementations contain list/read/upload/delete/rename/quota paths; Dropbox and OneDrive upload bodies stream | Partial and configuration-gated | Provider registry has no production registration call site, auth intents are placeholders, and the UI has no completed sign-in result flow |
-| Archives and document/media previews | ZIP/7z/TAR/GZ/BZ2/XZ/Zstandard/RAR-related paths plus EPUB, PDF, APK, hex, and text/editor surfaces | Broad feature coverage | Extraction containment, symlink behavior, entry/byte/path caps, and cancellation need one policy across formats |
-| Transfer and automation | Compose transfer UI, Room-backed `TransferQueueManager`, foreground queue monitor, `TransferService`, automation intents, progress and timeout handling | Durable local queue plus separate automation path | Automation service remains one-shot; one extraction operation remains unsupported; its display task source resolution is simplified |
-| Security | Biometric app lock, encrypted connection credentials, SFTP known hosts, secure-delete utility, file encryption manager, biometric-gated local vault, and Keystore-backed share credentials | Vault local-file flow is verified; secure-delete guarantees remain provider-dependent, share-server wire transport is plaintext unless kept on loopback, and feature labels need verified/partial states |
-| Sharing and Android integration | HTTP/FTP share server, Quick Share, `DocumentsProvider`, FileProvider, tile, package/intent integrations, Cast | Share server has explicit loopback/LAN scope and resource limits; DocumentsProvider needs conformance tests; permission and distribution posture needs an executable matrix |
-| Plugins | AIDL/Bundle protocol v1, explicit component binding, certificate-bound consent, declared capabilities, bounded IPC, and path-free audit events | Verified local trust boundary; unapproved plugins remain inert | A future catalog, update provenance, and richer per-capability consent need a separate product/release decision |
-| Settings and portable state | Room v7 with explicit migrations and exported schemas; DataStore; settings/bookmarks/connections export/import | Database migration foundation is good; export/import exists | Import reads an unbounded stream, accepts unknown future versions, has no transaction/rollback or duplicate policy, and backup boundaries need review |
-| UI quality | Compose/Material 3, theme flow, localized resource directories for 9 locales, large-screen and dual-pane work | Visual foundation is strong | Inline user strings, null content descriptions, missing semantics coverage, RTL/scalable-text checks, and a broken JVM test contract reduce confidence |
-
-### Module map and trust boundaries
-
-The 19-module split is coherent: `:app` composes `core:model`, `core:plugin`, `core:data`, `core:storage`, `core:database`, `core:ui`, `core:designsystem`, `core:network`, and `core:cloud`, while feature modules own browser, transfer, settings, search, network, cloud, security, editor, and apps. Hilt registration in `App.onCreate()` wires network and plugin adapters into the repository factory. This is a good seam for capability and error contracts.
-
-The important data flows are:
-
-```text
-Compose feature screens
-        |
-        v
-ViewModels / feature policies ----> Room, DataStore, app-private files
-        |
-        v
-FileRepositoryFactory
-  |       |        |       |
-local   SAF/root  network cloud/plugin
-        |
-        +--> transfer queue/service --> notification + long-running I/O
-        +--> DocumentsProvider / share server / Android intents
-```
-
-The high-risk boundaries are not isolated to one module:
-
-- A path enters from UI, URI routing, an archive entry, a network adapter, a plugin, or an automation intent and eventually reaches a repository or a server-side command.
-- Credentials enter through network/cloud/share screens and can be persisted by different stores with different backup behavior.
-- Long-running work can be started by a UI action, an intent, or a service restart, but state ownership is not yet durable.
-- A provider can legally lack an operation, but the current contract often encodes that as an empty result rather than a typed capability or an actionable error.
+- **What it is.** A single-APK Android file manager, MIT licensed, minSdk 26, compileSdk 36, targetSdk 35, Kotlin 2.2.21, AGP 8.13.0, Gradle 8.14.4, Compose BOM 2026.06.00, Hilt, Room. (Verified: `gradle/libs.versions.toml`, `app/build.gradle.kts`.)
+- **Who uses it.** People who need Android/data and root-level access (issue #3), NAS and SSH users, Android TV owners (issue #2), and people who want one app to view and install files (issues #5, #6).
+- **Modules by size.** `core/data` 7,349 lines, `feature/browser` 6,464, `core/network` 3,121, `app` 1,322; 19 Gradle modules in total; 46 JVM test files and 5 instrumented test files tracked at `6492cdc`.
+- **Core workflows.** Browse and manage local files (copy, move, delete to a local trash, archive, search); reach Android/data and root-only paths; connect to a NAS or server and transfer in the background; view or edit a file in place; share files to the LAN from the phone.
+- **Storage back ends.** Local `java.io`, root, Shizuku (`ShizukuFileRepository`, restricted to `/storage/emulated/0/Android/data|obb`), USB through SAF tree URIs (`UsbStorageManager.saveTree` accepts any tree URI, but the entry point and labels are USB-only), SMB (smbj), SFTP (sshj), FTP (commons-net), WebDAV (sardine-android on OkHttp 4.12), cloud adapters, plugins.
+- **Surfaces other apps can reach.** `MainActivity` (launcher), `FileDocumentsProvider` (exported, `MANAGE_DOCUMENTS`), the share-server Quick Settings tile, `rikka.shizuku.ShizukuProvider`, and `AutomationReceiver` (exported, no permission, four actions). The private `FileProvider` grants URIs for a path map that includes `<root-path path="."/>`.
+- **Languages.** Nine translations (ar, de, es, fr, ja, ko, pt-BR, ru, zh-CN); no `localeConfig`, so Android 13+ does not list the app under per-app languages. (Verified.)
+- **Distribution.** GitHub Releases only; release notes already publish the APK SHA-256. There is no update check in the app. (Verified: no `releases/latest` or `api.github.com` reference in Kotlin sources.)
+- **In flight, uncommitted (do not duplicate).** Shizuku hardening for issue #3 (R8 keep rule, `verifyReleaseShrinkerKeeps`, 10 s bind timeout, 30 s command timeout, `ls` parser, folder error banner); TV launcher, banner and D-pad focus for issue #2; built-in media, PDF, Office and ODF viewers for issue #5; APK install permission and SAF picker intent filters from PR #7 for issue #6.
+- **Reuse elsewhere.** `Mimir-apk/mimir-alpha` vendors 12 main files from commit `06f4f03` into its `core-files` module under the MIT notice. The app is listed in `timschneeb/awesome-shizuku` (11,388 stars), `UrkeJH/ShizukuDhizuku-list` and `chr243/awesome-shizuku`. (Verified by code search.)
 
 ## Competitive Landscape
 
-The comparison below is intentionally limited to eight products so it remains decision-useful. It combines direct source inspection with current product pages and community discussions; it is not a claim that every competitor has the same implementation quality on every device.
-
-| Product | Segment | Strong pattern to borrow | FileExplorer position / caution |
+| Project | State on 2026-12-24 | Learn | Avoid |
 |---|---|---|---|
-| Material Files | OSS | NIO/native file operations, root support, archive/network breadth, explicit privacy/security posture, reliable error handling | FileExplorer has a broader feature map and newer Compose shell, but should match its boundary discipline before adding more breadth |
-| Amaze File Manager | OSS | Hybrid file abstraction, tabs, root, archive readers, encryption, plugin/cloud seams, translations | Good benchmark for modular capability breadth; its long feature history is a reminder to test every storage path |
-| Fossify File Manager | OSS | Offline-first, no-ad/no-analytics posture, lock/fingerprint, storage analysis, simple permissions | FileExplorer is broader; Fossify is the benchmark for minimal data collection and a clear permission story |
-| Ghost Commander | OSS | Dual-panel workflow and protocol functionality behind plugins | FileExplorer already has dual-pane and direct adapters; plugin trust and discoverability must be stronger than a raw service hook |
-| Solid Explorer | Commercial | Dual-pane, collections, cloud integrations, encrypted archives, extensions, Chromecast, storage analyzer | Feature parity is not enough; FileExplorer can differentiate on open source, verifiable states, and local privacy |
-| MiXplorer Silver | Commercial | Tabs, dual panels, broad provider/archive support, import/export, editor/EPUB, server, customizable power-user workflows | Demonstrates demand for depth, but its provider count is not a reason to ship unverified credentials or unsupported adapters |
-| X-plore | Commercial | Permanent dual-pane tree, disk map, LAN/DLNA/FTP/SFTP/cloud/server, vault and keyboard workflows | Validates advanced workflows and disk visualization; FileExplorer should first make operation recovery and capability reporting dependable |
-| Total Commander | Commercial | Long-term maintenance, keyboard/regex/search workflows, Android 15/16 awareness, plugin model | Demonstrates the value of release discipline and compatibility notes rather than only feature count |
+| zhanghai/MaterialFiles (9,865 stars) | v1.7.5, 2026-09-20: "Added support for Shizuku"; new ZIPs use AES-256 | Shizuku is bound to its existing remote file service (`ShizukuFileServiceLauncher` returns `IRemoteFileService`, bind wrapped in a timeout) — structured calls, no shell text parsing | Core requests left open for years: Recycle Bin #276 (43 reactions, open since 2020-05-03), NFS #286 (20), Termux #901 (16), rclone #215 (12), symlink #702 (11) |
+| FossifyOrg/File-Manager (1,963 stars) | 1.6.5, 2026-11-21 | PR #152 (merged 2025-04-06) sends users to the system Files app for data/obb on Android 14+ — a working fallback when privileged access fails | #56 "Google TV: Cannot access the top menu" open since 2024-02-15; #50 SAF remote storage (33 reactions) open since 2024-02-03 |
+| TeamAmaze/AmazeFileManager (6,528 stars) | v3.11.5, 2026-11-29 | Shizuku is the long-standing ask (#4048, 7 reactions, since 2024-01-12) and now has an open backend PR (#4795, 2026-11-30) | #4655 TV remote control still open (2026-06-27) |
+| Raival-e/Prism-File-Explorer (1,399 stars) | v1.3.2, 2025-09-12 — no release in 15 months | Its vote ranking: Shizuku #43 (34), cloud and SAF storages #39 (15), swipe between photos #115 (6) | Stalled releases while top requests stay open |
+| MiXplorer (closed source) | v6.72.2, build 2026-12-17: ZIM reading; v6.72.0: modify non-ZIP archives | Changelog records PDF text selection, a Gocryptfs container manager, "Improved large list loading via Shizuku", "Silent App Installer with Shizuku", Chromecast support that does not go through the Google Cast SDK, DLNA | v6.71.14 (build 2026-09-03) had to fix "unauthorized directory access in the new HTTP server interface" — a built-in server is an attack surface |
+| Total Commander for Android (closed source) | v3.62 final, 2026-02-15 | Its history is a Shizuku test matrix: folders above 10–20k entries not listing (2025-10-16), wrong folders in Android/data (2025-11-05), moves between Shizuku folders (2024-06-23, 2026-02-05), Termux command button (2024-12-27) | — |
+| d4rken-org/butler (180 stars) | PR #88 merged 2026-08-27 | Installs `.apk`, `.apks`, `.xapk`, `.apkm`; rejects bundletool sets; stages to `/data/local/tmp` for the shell UID; silent with root or ADB. PR #249 (2026-09-21): offer only the access methods that work for a folder | — |
+| d4rken-org/sdmaid-se (8,790 stars) | v2.0.4-rc0, 2026-08-25 | PR #2606 (2026-08-04) ends "endless loading when Shizuku or root fails to connect"; storage trend with days-until-full | — |
+| RikkaApps/Shizuku (37,670 stars) | Latest release v13.6.0, 2025-05-25 | Maintained forks exist: thedjchi/Shizuku v13.7.0 (2026-07-02, 7,564 stars), d4rken-org/porter v0.8.2-rc0 (2026-11-09, Apache-2.0). Whether they resolve the UserService failure was not checked | Depending on one upstream build: UserService failures #1198, #2633, #2800 are open; a revert of the UserService context change landed in Shizuku-API on 2026-11-19 (`707ea66b11`) and is in no release |
+| dev2ex/twig (264 stars, GPL-3.0) | v1.19.1, 2026-12-21 | NAS, S3, restic and Git browsing in one manager | Niche reach: its Show HN (2026-10-20) drew 9 points and 3 comments. GPL-3.0 code cannot be copied into this MIT project |
+| localsend/localsend (105,896 stars) | v1.19.1, 2026-12-12 | v1.18.1 (2026-08-12): "add missing ACCESS_LOCAL_NETWORK permission that is required for Android 17+" — the same change every LAN feature here needs | — |
+| BugeStudioTeam/Buge-Files (82 stars) | #93 opened 2026-12-23 | Split-container install ("apks, xapk & apkm") is asked for across projects | — |
+| newhinton/Round-Sync (2,479 stars) | Last release v2.5.6, September 2024 | — | A bundled rclone runtime is a maintenance commitment; this one has gone 27 months without a release |
 
-Cross-product patterns that recur across OSS and commercial sources are dual-pane or fast multi-location movement, reliable conflict handling, storage analysis, broad but optional remote providers, portable settings, transparent privacy, and a clear split between simple and power-user workflows. The most transferable pattern is not another provider; it is an explicit operation model with progress, cancellation, conflict decisions, recovery, and truthful support status.
+## Reported Issues
 
-## Security/Privacy/Reliability
+Own tracker: 4 open issues, 2 open pull requests, all read in full; 1 closed issue.
 
-### Credential and secret handling
+| Item | Opened (Eastern) | Summary | Status against the code |
+|---|---|---|---|
+| #6 | 2026-12-01 09:19 EST | Install APKs from the browser | In flight: `REQUEST_INSTALL_PACKAGES` is in the working-tree manifest |
+| #5 | 2026-11-18 17:01 EST | Built-in media gallery and full PDF/Office/ODF viewer | In flight: `feature/editor` parsers, `PdfReader`, `MediaGalleryScreen` untracked |
+| #3 | 2026-09-14 06:11 EDT | Android/data keeps loading through Shizuku, v1.6.2, Android 16 | In flight. Recorded root cause: R8 merged `ShizukuShellService` into its AIDL stub and removed the no-arg constructor, so the Shizuku server could not instantiate it. Two further, independent causes are reported upstream (see S9) |
+| #2 | 2026-08-30 01:37 EDT | Android TV: remote does nothing | In flight: leanback launcher, banner, D-pad focus in `LargeScreenBrowser.kt` |
+| PR #7 | 2026-12-01 12:24 EST, updated 2026-12-14 08:47 EST | SAF picker + install permission, +1217/−226 in 17 files | Being hand-integrated. The PR also moves the wrapper to 8.14.8 and deletes `validateDistributionUrl=true` and `networkTimeout=10000`, bumps to 1.7.0/23, and rewrites `AndroidManifest.xml` line endings; none of that should land. The working-tree wrapper is unchanged (Verified 2026-12-24 01:44 EST) |
+| PR #4 | 2026-10-24 16:57 EDT | Shizuku command timeout, `ls` parser, rebind recovery, +243/−55 | Already hand-ported. Its commits carry an author identity the repository's commit rules do not accept, and the author did not build it |
+| #1 (closed) | closed 2026-05-18 23:32 EDT | Theme modes | Done |
 
-The current implementation has several real strengths that supersede stale findings:
+No open report was judged stale or unreproducible; all four are being worked.
 
-- `SecureCredentialCipher` uses Android Keystore AES-GCM with the `keystore-aes-gcm:v1` payload prefix and the `fileexplorer_secure_credentials_v1` alias. `ConnectionManager` migrates legacy/plain saved passwords when they are read or saved.
-- `SftpKnownHostsStore` uses `noBackupFilesDir`, presents fingerprints for first trust, and rejects unknown or changed host keys instead of silently accepting them.
-- Release signing now reads ignored `signing.properties` or `FILEEXPLORER_STORE_PASSWORD`/`FILEEXPLORER_KEY_PASSWORD`; tracked Gradle files no longer contain the formerly reported hardcoded passwords.
-- Cloud account tokens are encrypted before persistence when `staySignedIn` is enabled, while non-persistent sessions remain memory-only.
-- `BackupManager` intentionally omits connection passwords and private keys from the portable JSON payload.
+Cross-project signals that bear on these issues:
 
-The remaining secret surfaces are materially different:
+- Shizuku hangs are a recognised class. sdmaid-se PR #2606 says the hang "happens on many MediaTek/HyperOS devices because of a bug in Shizuku v13.6.0" and gives the root cause as "`Shizuku.bindUserService()` returns normally but `onServiceConnected` never fires". Shizuku #2633 (2026-10-27) shows the same on Android 16 / HyperOS with a `UserServiceRecord … is not started in 30000 ms` log; #2800 (2026-12-08) reports UserService failing on Android 17.
+- Android 16 can also deny the shell user itself. Shizuku #1574 (open since 2025-10-31, 14 comments; Galaxy Z Fold 7, Shizuku 13.6.0 over adb) reports Android/data access failing in MiXplorer, MT Manager, SD Maid SE, Solid Explorer, Total Commander, X-plore and ZArchiver. Later comments: access "started abruptly" failing on another device (2026-01-23); ZArchiver 1.0.10 is reported working again (2026-06-09); and on 2026-09-07 a user shows `adb shell ls` succeeding on a file under `Android/data/<pkg>/files/` while `cat` and `adb pull` return "permission denied". This matches the hypothesis already written into the issue #3 roadmap item.
+- TV: the two open competitor issues describe the specific failure to test for — toolbar and overflow actions that focus cannot reach.
+- APK install: the neighbouring ask is split containers (butler PR #88, Buge-Files #93) and Shizuku-backed silent install (MaterialFiles #1693, 2026-12-20).
+- Reddit produced no usable signal: no API credentials on this machine and search snippets returned nothing citable.
 
-- `ShareServerSettingsStore` now stores the share-server password through the shared Keystore-backed credential cipher. The UI distinguishes loopback-only sharing from an explicit plaintext LAN opt-in; TLS remains a future transport option.
-- Cloud account preferences are encrypted at the application layer, but the backup exclusion posture is not explicit for the cloud store. The backup contract should exclude cloud/share secret stores and document what can and cannot be restored.
-- `BackupManager.importFromStream()` calls `readText()` on the entire input, accepts any version greater than or equal to 1, inserts without a transaction/rollback policy, and does not define duplicate behavior. Portable data is not automatically safe merely because it omits passwords.
-- Plugin metadata and remote-provider errors can contain identifiers or paths. Diagnostic export must redact passwords, bearer tokens, refresh tokens, private keys, and sensitive path components consistently.
+## Security, Privacy and Reliability
 
-### Path, archive, and command boundaries
+**S1 — Exported automation broadcast is a confused deputy. Verified (code, and the receiver with its four actions is in the merged manifest of the published v1.6.2 APK); exploit window Needs live validation.**
+`feature/transfer/src/main/AndroidManifest.xml` declares `AutomationReceiver` with `android:exported="true"` and no `android:permission`, for actions `COPY`, `MOVE`, `ZIP`, `UPLOAD`. `AutomationContract.parse` checks only NUL bytes, lengths and counts; `conflict` may be `overwrite`. `TransferService` resolves the caller-supplied paths through `FileRepositoryFactory.getTransferRepository`, which picks the repository from the destination: the Shizuku repository for Android/data and Android/obb, the root repository when root is enabled and the destination needs it, otherwise plain `java.io` under the app's all-files access. There is no setting, caller check or path allowlist. Any installed app holding no storage permission can therefore move or overwrite files anywhere this app can write, copy any file this app can read (including its own database and vault files) to a location the caller owns such as `Android/media/<caller>/`, and upload a local file to a saved connection. The result broadcast is implicit, so any app can also observe request ids and error strings. On Android 12+ the service start fails with `ForegroundServiceStartNotAllowedException` unless the app is visible or exempt (the receiver catches it and returns `RESULT_CANCELED`), so the window is "while the app is on screen or battery-optimisation exempt"; on Android 8–11 there is no such limit. The Gradle gate does not catch this: `verifyExportedSurfaceSmoke` inspects only the app manifest's activity, service and provider elements, and the all-manifest loop only requires that `exported` be stated. CVE-2026-40000 (ZTE File Manager) is the same class: a file manager component reachable by third-party apps that "supply arbitrary file paths … enabling file access with the privilege level" of the manager.
 
-The root repository's shared shell-escape helper wraps arguments in single quotes and escapes embedded quotes; `RootShellEscapeTest` covers the hard cases. That is a current strength, although parsing `ls -l`, hardcoded readable/writable flags, `lastModified = 0L`, and a bounded `find ... | head -500` still limit correctness.
+**S2 — junrar 7.6.0 carries a High advisory on the path this app uses. Verified (advisory and call site); impact Likely.**
+GHSA-h9h9-2rmf-rvhp / CVE-2026-97370: "RarVM VM_JMP maxOpCount bypass causes infinite CPU loop during RAR4 extraction", affected `<= 7.6.0`, fixed 7.6.1 (released 2026-07-21; current 8.1.2). `ArchiveHelper.kt:676` calls `archive.extractFile(header, boundedOutput)`. The byte budget and the coroutine cancellation check both live in the output stream, and a loop that never writes never reaches them, so a crafted RAR pins a core until the process dies. GHSA-89m4-43j5-vhhx (Low, `LocalFolderExtractor`) does not apply: the app runs its own extraction loop.
 
-SFTP copy and move now use SSHJ-native transfers and rename operations rather than remote shell commands. Copy stages files and directory trees through SFTP, verifies local and remote sizes/types, commits with SFTP rename, cleans partial staging, rejects remote symlinks/special files, and uses connection/read timeouts plus cancellation checks. The shared adapter contract now preserves authentication, timeout, unsupported, conflict, and partial-operation context instead of collapsing it into empty results.
+**S3 — BouncyCastle 1.84 is below the fix line of three advisories. Verified (pin and advisories); reachability Needs live validation.**
+GHSA-9pwp-9qqc-pr26 / CVE-2026-8763 (Critical), GHSA-cggx-vw4r-j93f / CVE-2026-12860 (High), GHSA-qp49-qgx5-5m26 / CVE-2026-13506 (High), all affecting `< 1.85`; current 1.87. BouncyCastle is here for sshj (SFTP). Which of the three sit on sshj's call paths was not established.
 
-Archive extraction now applies one policy object before any format library writes a file. ZIP, 7z, TAR, and RAR extraction normalize names through path-segment containment and write into a staging directory before commit. The policy:
+**S4 — Zstandard is advertised but has no native library on Android. Verified (APK contents); runtime failure Likely.**
+The catalog pins the plain jar `com.github.luben:zstd-jni:1.5.6-4`. The v1.6.2 APK contains `win/{amd64,x86,aarch64}/libzstd-jni-1.5.6-4.dll` and `darwin/{aarch64,x86_64}/libzstd-jni-1.5.6-4.dylib` — 1,958,248 bytes compressed, 4,798,617 uncompressed — and no `libzstd-jni` under `lib/<abi>/` (only `libandroidx.graphics.path.so` and `libdatastore_shared_counter.so`). `ArchiveHelper.kt:717` opens `.zst` through `CompressorStreamFactory.ZSTANDARD`, which needs that native. Maven Central publishes `zstd-jni-1.6.0-3.aar` (975,617 bytes, 2026-12-21). The APK also carries `org/bouncycastle/pqc/legacy/picnic/*` at 1,214,815 bytes compressed. Together that is 3,173,063 of 8,368,770 compressed bytes (38%).
 
-- resolve destination and entry paths with path-segment containment, not a raw string prefix;
-- reject absolute paths, `..` traversal, invalid/overlong names, and symlink/hardlink escapes;
-- enforces maximum entry count, total uncompressed bytes, per-entry bytes, nesting depth, and path length before or during writes;
-- writes into a staging directory, handles cancellation, and commits only the validated result;
-- rejects skipped/unsafe entries with an actionable failure instead of silently presenting a successful extraction;
-- has ZIP/7z/TAR regression fixtures, while RAR uses the same staged and budgeted adapter path and still needs a native fixture for format-specific regression coverage.
+**S5 — Backup exclusions miss their targets and device transfer is unrestricted. Verified (files, DataStore declaration, platform doc).**
+`SecurityScreen.kt:58` declares `preferencesDataStore("security_prefs")`, which writes `files/datastore/security_prefs.preferences_pb`. `backup_rules.xml` excludes `domain="sharedpref" path="security_prefs.preferences_pb"`; `data_extraction_rules.xml` excludes `domain="root" path="datastore/security_prefs.preferences_pb"`. Neither matches. `data_extraction_rules.xml` has only `<cloud-backup>`; the platform documentation states: "If there are no rules for a particular backup mode, such as if the `<device-transfer>` section is missing, that mode is fully enabled for all content except for `no-backup` and `cache` directories". So a device-to-device transfer copies the Room database and `.vault/` payloads whose Keystore keys do not travel. The `cloud_accounts`, `share_server`, `plugin_trust` and `usb_storage` SharedPreferences files are not excluded either; their secrets are Keystore-wrapped ciphertext (`CredentialCipher`), so this is stale state and metadata on a restored device, not plaintext exposure. `SECURITY.md` lines 16–17 and `README.md` line 96 state more than the rules deliver.
 
-The app depends on Apache Commons Compress 1.28.0, which is newer than the documented 1.26 security fixes for CVE-2024-25710 and CVE-2024-26308 and the 1.24 fix for CVE-2023-42503. Dependency freshness reduces library exposure; it does not replace application-level output containment and resource caps.
+**S6 — WebDAV cannot reach most self-hosted servers. Verified (code, shipped manifest); behaviour Likely.**
+`WebDavFileRepository.kt:57` builds `http://` when `useTls` is false and uses a default `OkHttpSardine()`. The shipped manifest has neither `usesCleartextTraffic` nor `networkSecurityConfig`, and "Starting with Android 9 (API level 28), cleartext support is disabled by default", so HTTP connections are refused. HTTPS uses the default trust store, which for apps targeting API 24+ is system CAs only, so a NAS with a self-signed or private-CA certificate fails too; there is no fingerprint prompt like the one SFTP has (`SftpKnownHostsStore`). `docs/CAPABILITIES.md` lists WebDAV as "HTTP or HTTPS".
 
-Secure deletion has an honest boundary. Overwriting a regular local Java `File` before deletion is a best-effort operation. Android SAF providers, root-backed paths, network shares, flash translation layers, snapshots, and copy-on-write storage cannot all promise physical erasure. The browser now exposes a provider capability, confirms the limitation before permanent deletion, and never labels a delete-only provider as securely overwritten. The remaining gap is broader typed error/status semantics across adapters and the Trash maintenance path.
+**S7 — FileProvider exposes the filesystem root and the app's private directories. Verified (file); abuse path Likely.**
+`file_paths.xml` declares `<root-path name="root" path="."/>`, `<files-path path="."/>` and `<cache-path path="."/>`. Android's guidance: "Do not use the `<root-path>` path element in the configuration" and "avoid sharing a broad path range like `.` or `/`". The provider is not exported, so exposure needs a grant; the picker now being added (GET_CONTENT, OPEN_DOCUMENT, CREATE_DOCUMENT) returns grants to callers, which raises the cost of a path bug. Android 18 adds a second deadline: for apps targeting API 38 the system "no longer automatically grants" read access on `ACTION_SEND` / `ACTION_SEND_MULTIPLE` streams, and the `MissingExplicitUriGrant` lint check ships in AGP 9.5.0.
 
-### Share-server exposure
+**S8 — Gradle 8.14.4 predates four advisory batches. Verified (wrapper file, advisories).**
+Fixed in 8.14.6 (2026-10-07), 8.14.7 (2026-11-10, including Critical GHSA-3cfg-jpcr-gfp3, code injection through version catalog accessors), 8.14.8 (2026-11-19) and 8.14.9 (2026-12-10, including Critical GHSA-586q-8676-p43g, code injection through Kotlin DSL plugin accessors, and High GHSA-882j-w269-vr32, repository content filter `includeModule` matching by regular expression). This build uses a version catalog, Kotlin DSL and an exclusive-content JitPack repository, so all three are relevant. The wrapper has `validateDistributionUrl=true` but no `distributionSha256Sum`. The Kotlin Gradle plugin pin (2.2.21) is also inside GHSA-r937-wjx7-w2jp / CVE-2026-53914 (Moderate, build cache deserialisation, fixed 2.4.20-Beta1).
 
-The HTTP and FTP servers now bind to loopback by default, require an explicit acknowledgement before binding all local IPv4 interfaces, and bind passive FTP sockets to the same configured scope. HTTP Basic authentication and FTP credentials remain plaintext on the wire because TLS is not yet implemented, so the UI warns and constrains LAN exposure. The path resolver's canonical-root, temporary-file exclusion, and symlink/traversal checks are retained.
+**S9 — Shizuku can fail for two reasons the R8 fix does not cover. Verified (upstream reports); effect here Needs live validation.**
+First, a UserService that never connects on Shizuku 13.6.0: #1198 (MediaTek, open since 2025-06-08), #2633 (Android 16 / HyperOS, 2026-10-27), #2800 (Android 17, 2026-12-08); "Android 17" tracking issue #2180 has 25 reactions; PR #2843 ("Android 17 support, security and stability fixes, start on boot without root") is open (2026-12-18). Second, the shell user being denied by the OS: #1574 reports Android/data unreachable through Shizuku on Android 16 across seven file managers, with a later comment showing the shell user able to list a file but not read it. A file service that runs as the shell user inherits that limit whatever its design, so list, read and write have to be probed separately and reported separately. The working tree now times out the bind after 10 s, but offers no other route into the folder, does not tell the user which Shizuku build is running, and does not distinguish "service did not start" from "permission denied". Separately, in the working tree as read on 2026-12-24, `ShizukuFileRepository` copies and moves only when both ends are inside Android/data or Android/obb, lists by parsing `ls -lAp` through a 4 MiB output cap, returns no modification time, and hardcodes `/storage/emulated/0`.
 
-The implemented hardening bundle uses a loopback/LAN-explicit bind choice, visible network exposure and plaintext warnings, Keystore-backed credentials, eight concurrent sessions, per-client request rate limits, bounded request headers and listings, 256 MiB uploads, 512 MiB active temporary storage, idle timeouts, stale-upload cleanup, and structured startup failure diagnostics. TLS or another secure transport should be an explicit future mode rather than an implied guarantee. HTTP status and FTP reply handling now report oversized, unavailable, and partial transfers with protocol-appropriate failures.
+**S10 — Automation silently depends on the app being visible. Likely.**
+From S1: on Android 12+ a broadcast received in the background cannot start the foreground service. Tasker-style use, the documented purpose, mostly happens in the background.
 
-### Plugin trust and extension safety
+**S11 — Transfer service is a `dataSync` foreground service. Verified (manifest permission, platform docs).**
+For apps targeting API 35 "The system permits an app's `dataSync` services to run for a total of 6 hours in a 24-hour period". Android 18 lists `dataSync` among the service types subject to elevated process memory limits while the app has no visible UI and recommends "Migrate `dataSync` transfers to WorkManager or user-initiated data transfer jobs".
 
-`PluginManager` discovers services from metadata, verifies the installed signing certificate, and exposes every discovered component in Settings as untrusted until explicitly approved. Approval is stored for the package/service/certificate tuple and declared capabilities; revocation immediately removes the plugin from URI routing. Calls negotiate the supported protocol version, require the filesystem capability, check all requested paths, and use four concurrent permits, a 15-second interruptible timeout, 256 KiB request and 512 KiB response budgets, and a path-free audit log. Binding death and malformed, oversized, or failed responses become bounded provider failures; the next request rebinds instead of reusing a dead binder.
+**S12 — Privacy statement versus bundled components. Verified (APK).**
+README says there is no behavioural analytics SDK. The APK contains Google's `datatransport` runtime (`TransportBackendDiscovery`, `JobInfoSchedulerService`, `transport-backend-cct.properties`) pulled in by `play-services-cast-framework`. Whether it transmits anything when Cast is never used was not measured.
 
-This is a local trust boundary, not a marketplace: explicit user-installed components are approved against their current signing certificate, and unknown or changed identities fail closed. A future catalog still needs independent provenance, compatibility, update, rollback, and supply-chain decisions. Plugin failure is isolated from the browser process and represented as an unavailable capability, not a crash or a hung transfer.
+**S13 — No crash capture. Verified.**
+No `UncaughtExceptionHandler` anywhere in the Kotlin sources. `DiagnosticLog` is in-memory and operation-level. Issue #3 arrived with no log and two outside contributors had to guess at the cause.
 
-### Reliability and observability
-
-`TransferQueueManager` now owns a Room-backed queue projected through a singleton `StateFlow`. Task identity, idempotency key, URI/path payload, order, conflict policy, progress checkpoint, retry count/cause, cancellation state, and timestamps are persisted; startup rehydrates the queue and converts interrupted execution back to queued work. The separate automation path in `TransferService` remains a one-shot `START_NOT_STICKY` service with a simplified `sources = emptyList()` display model, while the recoverable queue has an explicit `START_STICKY` foreground notification monitor and keeps execution in the durable manager.
-
-The durable queue now persists task identity, source/destination URIs, provider-derived URI schemes, conflict policy, progress checkpoints, retry count/cause, cancellation state, and an idempotency key. Room rehydration plus application startup recovers bounded work after process death; a foreground service is reserved for active user-visible queue notification and cancellation ownership. Resume is idempotent at the task/checkpoint boundary and repository resolution revalidates permissions and URI grants before I/O. WorkManager remains a possible future scheduler if background execution needs to outlive the foreground service policy.
-
-The current `DiagnosticLog` is a useful singleton with a 200-entry cap and redaction for password/Bearer/token patterns, and Settings can export diagnostics. Repository errors now carry provider, operation, kind, retryability, and optional status context, and browser/network/cloud flows preserve operational failures rather than emitting empty success-shaped results. Remaining work is broader failure-injection and lifecycle coverage so “empty directory,” “not supported,” “authentication failed,” and “timeout” stay distinct across every exported surface.
-
-### Permissions, backup, and distribution
-
-The manifest requests broad storage, media, internet/network-state, foreground data-sync, notification, and package-visibility capabilities, including `MANAGE_EXTERNAL_STORAGE` and `QUERY_ALL_PACKAGES`. Android guidance recognizes file managers, backup/document management, on-device search, and disk encryption as potential all-files use cases, but Play policy still requires a narrow primary purpose and declaration. The product should maintain a machine-readable permission matrix connecting each permission to a feature, API level, fallback, user explanation, and distribution status.
-
-`DocumentsProvider` is a strong integration choice: its root and child paths use canonical containment, symlink filtering, and parent/source/target validation. It needs conformance tests for persisted URI grants, root changes, missing roots, search/recent results, rename/move/copy failures, and provider flags. Android's provider contract treats roots as dynamic (for example, accounts and USB devices), so hard-coded assumptions should not leak into the UI.
-
-The repository's `settings.gradle.kts` includes JitPack in addition to standard repositories. Dependency provenance should be centralized, pinned, scanned, and reviewed. The current dependency set includes Kotlin 2.2.21, AGP 8.13.0, Gradle 8.14.4, Room 2.8.4, Compose BOM 2026.06.00, Hilt 2.58, Commons Compress 1.28.0, Zip4j 2.11.6, sshj 0.40.0, SMBJ 0.13.0, Bouncy Castle 1.84, and other protocol/security libraries. A refresh policy should track upstream release notes and OSV/NVD advisories without claiming a vulnerability is present until the resolved dependency graph proves it.
-
-### Accessibility, internationalization, and testability
-
-Localized resource directories currently cover English plus German, Spanish, French, Japanese, Korean, Brazilian Portuguese, Russian, and Simplified Chinese. A scan found approximately 16 inline user-facing string candidates and many `contentDescription = null` sites. Null descriptions are correct for decorative icons, but the project lacks a systematic rule and Compose semantics test coverage for actionable icons, traversal order, progress, list roles, custom actions, live regions, and large text.
-
-The quality gate should compare resource keys across locales, exercise RTL, font scaling, compact/comfortable density, large screens, keyboard navigation where supported, and TalkBack-relevant semantics. UI tests should assert labels and actions rather than pixels. This is also a reliability measure: a user who cannot distinguish an unsupported provider from an empty directory has an accessibility and observability failure at the same time.
+**S14 — LAN features face a runtime permission at targetSdk 37. Verified (platform docs).**
+"Starting in Android 17 (API level 37), local network protections are enforced for apps targeting Android 17 or higher", covering outgoing and incoming TCP, UDP, and `.local` resolution, "to **all networking APIs** … networking libraries like Cronet and OkHttp". That is SMB, SFTP, FTP, WebDAV, the share server's listening sockets and Cast. `NsdManager`'s system picker and the Cast output switcher avoid the prompt. Also at 37: certificate transparency on by default, native libraries loaded with `System.load()` must be read-only, and the large-screen orientation opt-out ends. At 36: edge-to-edge opt-out is disabled and predictive back is on by default (the manifest already sets `enableOnBackInvokedCallback="true"`).
 
 ## Architecture Assessment
 
-### Strengths to preserve
-
-| Area | Evidence in the current checkout | Assessment |
-|---|---|---|
-| Modular boundaries | 19 Gradle modules split core contracts, storage, database, network, cloud, UI, and features | Good substrate for incremental hardening; avoid a broad rewrite |
-| Modern Android shell | Compose, Material 3, theme flow, large-screen layouts, predictive-back and FGS timeout work already landed | Strong platform trajectory |
-| Data durability foundation | Room v7, `exportSchema = true`, explicit migrations 2→3→4→5→6→7, schema JSONs 2 through 7 | Migration tests are the missing confidence layer, not migration design |
-| Credential protection | Keystore AES-GCM cipher, legacy migration, SFTP host-key fingerprint checks, ignored release signing properties | Keep the same primitives and extend them to share/vault/backup boundaries |
-| Repository routing | Scheme resolver handles local/root/SAF, Shizuku, USB, network, and plugin paths; app registers adapters | Correct place to add capabilities, typed errors, and URI-grant validation |
-| Extensibility | Cloud provider abstraction, plugin AIDL/Bundle protocol, network adapter registration | Needs readiness/trust semantics before more providers are added |
-| Android integration | DocumentsProvider, share intents, Quick Share, tile, FileProvider, Cast, app analyzer | Broad integration value; each exported surface needs contract tests and permission review |
-
-### Root causes rather than isolated bugs
-
-1. **The repository contract was too weak and is now being strengthened.** The shared model now declares operation capabilities and typed `Unsupported`, `Auth`, `Permission`, `Transport`, `Conflict`, `Cancelled`, `NotFound`, and `CorruptData`-equivalent error kinds; remaining gaps are adapter-specific coverage and richer user-action fields.
-2. **Policy is implemented beside format/provider code.** Archive containment, secure deletion, backup exclusion, upload limits, and share-server boundaries need central policy objects and tests. A policy that exists but is bypassed by one format is not a security boundary.
-3. **Lifecycle ownership is split between UI, singletons, and services.** Transfer state, diagnostic state, cloud account state, and plugin binding need explicit persistence/lifecycle owners. Room/WorkManager should own recoverable work; in-memory flows should be views over durable state.
-4. **Readiness is not a first-class state.** Cloud providers, vault, plugins, network capabilities, and optional distribution features need statuses such as `Verified`, `Partial`, `RequiresConfiguration`, `Unsupported`, and `BlockedByEnvironment`. The UI and README should consume the same status model.
-5. **Tests are not aligned to trust boundaries.** The full JVM test task now passes, and the repository has root shell, share path, archive policy, and security tests, but there is no migration/format-matrix/contract suite covering all adapters.
-6. **Dependency and platform drift is not yet a release gate.** The app targets SDK 35 and compiles against 36, while Android 15/16 behavior, foreground-service limits, storage policy, package visibility, and library advisories continue to move. A small matrix and automated checks will cost less than reactive release repair.
-
-### Recommended target shape
-
-```text
-Feature status registry
-       |
-Capability-aware repository contract ---- typed error + redacted diagnostic
-       |                 |
-       |                 +--> UI / automation / DocumentsProvider / share server
-       v
-Policy services: path containment, archive limits, secure-delete scope,
-                 import bounds, upload/session limits, plugin budgets
-       |
-Durable state: Room queue + WorkManager recovery + encrypted secret stores
-       |
-Adapters: local / SAF / root / USB / SMB / SFTP / FTP / WebDAV / cloud / plugin
-```
-
-This shape keeps the current modules and moves shared semantics downward. The provider contract now makes future adapters declare capabilities and typed errors rather than silently inventing defaults.
-
-### Gap analysis and tiering
-
-#### Now
-
-- Keep the full JVM verification baseline green, then add migration and boundary tests.
-- Keep the shared bounded extraction policy covered by archive-format and malformed-input tests.
-- Keep destructive deletion capability-aware and honest about secure-delete limits as new providers and Trash maintenance paths are added.
-
-#### Next
-
-- Make cloud readiness and auth launchability truthful without assuming owner credentials.
-- Keep the local vault workflow covered as the payload/index format evolves; provider-backed vault imports remain out of scope until their URI and streaming semantics are defined.
-- Persist and recover transfer work across process death.
-- Extend capability/error contract tests and failure injection across providers and exported surfaces.
-- Harden the share server's credentials, bind scope, transport warnings, and resource limits.
-- Keep the local plugin trust boundary covered as the protocol and repository adapters evolve; a future catalog remains a separate decision.
-- Make portable settings import bounded, versioned, transactional, and non-secret by design.
-- Add accessibility/i18n quality gates and align feature documentation with verified behavior.
-- Add migration, adapter, DocumentsProvider, and security regression coverage.
-- Add dependency provenance, advisory, and Android 15/16 upgrade gates.
-
-#### Later
-
-- Complete high-value network capabilities such as remote search, size, checksums, and create with explicit support states.
-- Add crash-consistent file-operation staging and recovery for multi-file jobs.
-- Add conflict preview and resumable/idempotent operation decisions for power users.
-- Improve duplicate/similar-file analysis and storage visualization using bounded background work.
-- Expand DocumentsProvider conformance and persisted-URI-grant behavior across removable/dynamic roots.
-- Add release smoke coverage for APK install, exported components, permission fallbacks, and large-screen layouts.
-- Add a provider/feature status matrix to the app and release documentation.
-
-#### Under Consideration
-
-- An offline index and operation journal, if the team accepts the storage, invalidation, privacy, and battery cost.
-- Multi-user or shared-workspace semantics, which need an identity, encryption, conflict, and ownership model; Android device profiles alone do not define an app product.
-- Local discovery and secure cross-device transfer, potentially inspired by LocalSend, after choosing discovery, trust, and transport boundaries.
-- A richer disk map/duplicate workflow after the current analyzer's correctness and cancellation behavior are measured.
-- A constrained plugin catalog after the local plugin trust model is complete.
-- Desktop/Kotlin Multiplatform, terminal, NFS, Syncthing, rclone, and additional cloud providers only after their external/runtime blockers are resolved.
-
-#### Rejected
-
-- A blanket promise of physical secure deletion on Android flash, SAF, network, or copy-on-write storage.
-- Shipping every cloud provider named by competitors before authentication, maintenance ownership, and test accounts exist.
-- Embedding an rclone runtime without a defined Android process/runtime boundary.
-- Android Auto file-manager UI, because the platform category restrictions do not support it.
-- Full Brotli archive support as a standalone feature, because Brotli is a codec rather than a multi-entry container.
-- Custom icon-pack support in the next release, because it adds ecosystem/design maintenance without addressing current reliability gaps.
-- A KMP scaffold that shares no usable storage/runtime behavior.
-- An embedded terminal before the project chooses PTY, root, package, and command-isolation semantics.
+- **Repository contract has no stream primitive.** `FileRepository` exposes list, copy, move, delete and similar whole-file operations but nothing that opens a byte stream. `getTransferRepository` picks the USB repository if any source is USB, otherwise the destination's repository, so every cross-provider copy is a special case, and the viewers in `feature/editor` read through `File(path)`, `ZipFile(path)` and `RandomAccessFile`, so they only work on paths a local API can open. This is the root of three separate limits: no copy across the Android/data boundary, no viewer on remote or Shizuku files, and no generic provider-to-provider transfer. (Verified.)
+- **Shizuku runs shell text.** `ShizukuShellService` executes `sh -c` and returns stdout; the repository parses `ls`. The UserService is a JVM process running as the shell UID and can call `java.io.File` and `android.system.Os` directly and hand back `ParcelFileDescriptor`s, which is what MaterialFiles does. (Verified for both code bases.)
+- **Build gates are strong but have two blind spots.** The root build verifies upgrade readiness, exported surfaces and, in the working tree, R8 keeps. Blind spots: exported receivers and library-module manifests (S1), and backup rules are checked for existence, not for matching real paths (S5). `MIN_TARGET_SDK = 35` and `MIN_COMPILE_SDK = 36` are hand-maintained constants that will need raising with S14.
+- **Toolchain runway.** androidx.pdf 1.0.0-alpha17 notes "Updated Compose `compileSdk` to API 37. This means that a minimum AGP version of 9.2.0 is required when using Compose." compileSdk 37 is the precondition for targetSdk 37, so AGP 9 and Gradle 9 are on the critical path. Pinned versus current stable: AGP 8.13.0 / 9.5.3, Kotlin 2.2.21 / 2.5.0, Compose BOM 2026.06.00 / 2026.12.00, DataStore 1.1.1 / 1.3.0, lifecycle 2.8.7 / 2.11.1, navigation 2.8.5 / 2.10.2, Coil 3.3.0 / 3.7.0, sshj 0.40.0 / 0.50.0, smbj 0.13.0 / 0.15.0, zip4j 2.11.6 / 2.12.0, biometric 1.2.0-alpha05 / 1.4.0. (Verified against Maven metadata on 2026-12-24.) sshj 0.50.0 is "a security and hardening release": its default profile "no longer offers" `ssh-rsa`, DSA, SHA-1 key exchange, CBC modes or HMAC-SHA1, with `SecurityProfile.LEGACY` to restore them — older NAS firmware will need a per-connection switch.
+- **Dead catalog entry.** `sevenzipjbinding = "16.02-2.01"` is declared under `[versions]` and used by no library; 7z goes through commons-compress.
+- **Tests.** 46 JVM test files cover contracts, parsers and policies. Instrumented coverage is one accessibility test (`AccessibilitySemanticsTest`, a single file-row case), a DocumentsProvider contract test, a database migration test and an exported-surface smoke test. Nothing exercises a D-pad traversal, a backup/restore round trip, or a provider-pair copy matrix. `androidx.compose.ui:ui-test-junit4-accessibility` (available since 1.8.0) is not used.
+- **targetSdk 36 has no code blocker found.** `MainActivity` already calls `enableEdgeToEdge()`, the manifest sets `enableOnBackInvokedCallback="true"`, and no activity locks orientation or disables resizing. (Verified by search at `6492cdc`; behaviour on a tablet Needs live validation.)
 
 ## Rejected Ideas
 
-The following ideas were evaluated during the harvest and are intentionally not active roadmap work. Some are already represented in `Roadmap_Blocked.md`; they are recorded here so future research does not re-add them as if they were unexamined.
-
-| Idea | Decision | Reason |
-|---|---|---|
-| “Add all competitor cloud providers” | Rejected for the current cycle; blocked for any concrete provider batch | OAuth credentials, service accounts, redirect URIs, test accounts, API policy, and maintenance ownership are external inputs. More adapters would amplify the current readiness problem |
-| “Import rclone.conf and browse every remote” | Rejected until runtime boundary is selected | A config file is not an Android execution engine; importing credentials without a supported backend would create a misleading and risky half-feature |
-| “Guarantee secure erase everywhere” | Rejected as a product promise | Flash translation, snapshots, SAF providers, network servers, and copy-on-write filesystems make physical erasure unprovable from this app |
-| “Build a terminal now” | Blocked/under consideration, not active implementation | Embedded PTY and Termux integration have different security and lifecycle models; the project owner must select one |
-| “Start KMP with a shared scaffolding module” | Rejected for now | The current implementation is tightly coupled to Android storage, Room, libsu, Compose, and Android networking; a scaffold would add migration cost without a usable target |
-| “Add Android Auto file browsing” | Rejected | Android Auto's supported app categories do not provide a general file-manager display surface |
-| “Add a standalone Brotli archive browser” | Rejected | Brotli compresses a stream; it does not define a multi-file archive container |
-| “Add custom icon packs before reliability work” | Rejected for the next cycle | Low impact relative to security, lifecycle, accessibility, and verification gaps; it would also fragment the established Material 3 visual language |
+- **Bundle an rclone runtime.** Stays blocked (`Roadmap_Blocked.md` L-04). Round-Sync, the reference implementation, last released in September 2024; MaterialFiles #215 has been open since 2019-12-22. Adding any DocumentsProvider as a location covers part of the need with no runtime. Sources: github.com/newhinton/Round-Sync, MaterialFiles #215.
+- **Embedded terminal.** Stays blocked (U-02). New evidence for the Termux route: the caller must declare `com.termux.permission.RUN_COMMAND`, the user must grant it in system settings and set `allow-external-apps=true` in `~/.termux/termux.properties`. That is three manual steps before the first command. Sources: Termux RUN_COMMAND wiki, MaterialFiles #901, Total Commander history 2024-12-27.
+- **NFS client.** Stays blocked (U-05). MaterialFiles #286 has 20 reactions and has been open since 2020-05-07 without an implementation. Source: MaterialFiles #286.
+- **Git, restic and S3 browsing.** twig occupies this niche under GPL-3.0; its launch post drew 9 points. No request on this tracker. Sources: dev2ex/twig, Hacker News item 50167416.
+- **Publishing core modules as Maven artifacts.** One downstream consumer (1 star) vendors files directly and records the commit; an API-stability promise would cost more than it returns. Source: Mimir-apk/mimir-alpha NOTICE.
+- **ZIM, Gocryptfs, DLNA server parity with MiXplorer.** No demand signal outside a closed-source changelog. Source: MiXplorer v6 changelog.
+- **Plugin catalog, offline journal, multi-user workspaces.** All three stay in `Roadmap_Blocked.md`. This pass found no new demand; the only related signal is FossifyOrg/File-Manager #116 (work-profile file shuttling, 2 reactions). Source: FossifyOrg/File-Manager #116.
+- **Carried over from the 2026-08-08 research, no new evidence:** a blanket secure-erase promise, an Android Auto UI, standalone Brotli archives, custom icon packs, a Kotlin Multiplatform scaffold.
 
 ## Sources
 
-The source list is grouped by class and intentionally contains URLs only. Repository symbols and findings in the sections above are the primary evidence for implementation status; these external sources support comparative, platform, standards, engineering, and advisory conclusions.
+Own repository
+- https://github.com/SysAdminDoc/FileExplorer/issues/2
+- https://github.com/SysAdminDoc/FileExplorer/issues/3
+- https://github.com/SysAdminDoc/FileExplorer/issues/5
+- https://github.com/SysAdminDoc/FileExplorer/issues/6
+- https://github.com/SysAdminDoc/FileExplorer/pull/4
+- https://github.com/SysAdminDoc/FileExplorer/pull/7
+- https://github.com/SysAdminDoc/FileExplorer/releases/tag/v1.6.2
 
-### Direct open-source competitors
+Shizuku and forks
+- https://github.com/RikkaApps/Shizuku/issues/1198
+- https://github.com/RikkaApps/Shizuku/issues/1574
+- https://github.com/RikkaApps/Shizuku/issues/2180
+- https://github.com/RikkaApps/Shizuku/issues/2633
+- https://github.com/RikkaApps/Shizuku/issues/2800
+- https://github.com/RikkaApps/Shizuku/pull/2843
+- https://github.com/RikkaApps/Shizuku-API/commit/707ea66b11
+- https://github.com/thedjchi/Shizuku
+- https://github.com/d4rken-org/porter
+- https://github.com/timschneeb/awesome-shizuku
 
-https://github.com/zhanghai/MaterialFiles
-https://github.com/TeamAmaze/AmazeFileManager
-https://github.com/FossifyOrg/File-Manager
-https://github.com/Raival-e/Prism-File-Explorer
-https://github.com/1hakr/AnExplorer
-https://f-droid.org/packages/com.ghostsq.commander/
-https://veniosg.github.io/Dir/
-https://github.com/SerZhyAle/AndroidFolderExplorer
-https://github.com/Senzme/NFile
-https://f-droid.org/en/packages/app.fluffy/
-https://gitlab.com/axet/android-file-manager/-/tree/master
-https://github.com/loopotto/cleansweep
+Competitors and adjacent projects
+- https://github.com/zhanghai/MaterialFiles/releases/tag/v1.7.5
+- https://github.com/zhanghai/MaterialFiles/blob/HEAD/app/src/main/java/me/zhanghai/android/files/provider/root/ShizukuFileServiceLauncher.kt
+- https://github.com/zhanghai/MaterialFiles/issues/215
+- https://github.com/zhanghai/MaterialFiles/issues/276
+- https://github.com/zhanghai/MaterialFiles/issues/286
+- https://github.com/zhanghai/MaterialFiles/issues/702
+- https://github.com/zhanghai/MaterialFiles/issues/901
+- https://github.com/zhanghai/MaterialFiles/issues/1115
+- https://github.com/zhanghai/MaterialFiles/issues/1693
+- https://github.com/FossifyOrg/File-Manager/issues/50
+- https://github.com/FossifyOrg/File-Manager/issues/56
+- https://github.com/FossifyOrg/File-Manager/issues/116
+- https://github.com/FossifyOrg/File-Manager/pull/152
+- https://github.com/TeamAmaze/AmazeFileManager/issues/4048
+- https://github.com/TeamAmaze/AmazeFileManager/issues/4655
+- https://github.com/TeamAmaze/AmazeFileManager/pull/4795
+- https://github.com/Raival-e/Prism-File-Explorer/issues/39
+- https://github.com/Raival-e/Prism-File-Explorer/issues/43
+- https://github.com/Raival-e/Prism-File-Explorer/issues/115
+- https://github.com/d4rken-org/butler/pull/88
+- https://github.com/d4rken-org/butler/pull/249
+- https://github.com/d4rken-org/sdmaid-se/pull/2606
+- https://github.com/d4rken-org/sdmaid-se/releases/tag/v2.0.4-rc0
+- https://github.com/BugeStudioTeam/Buge-Files/issues/93
+- https://github.com/dev2ex/twig
+- https://news.ycombinator.com/item?id=50167416
+- https://github.com/localsend/localsend/releases/tag/v1.18.1
+- https://github.com/newhinton/Round-Sync
+- https://github.com/Mimir-apk/mimir-alpha/blob/HEAD/NOTICE
+- https://mixplorer.com/latest/Changelog_v6.txt
+- https://plugins.ghisler.com/android/history2.txt
+- https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent
 
-### Commercial competitors
+Advisories
+- https://github.com/advisories/GHSA-h9h9-2rmf-rvhp
+- https://github.com/advisories/GHSA-89m4-43j5-vhhx
+- https://github.com/advisories/GHSA-9pwp-9qqc-pr26
+- https://github.com/advisories/GHSA-cggx-vw4r-j93f
+- https://github.com/advisories/GHSA-qp49-qgx5-5m26
+- https://github.com/advisories/GHSA-r937-wjx7-w2jp
+- https://github.com/gradle/gradle/security/advisories/GHSA-586q-8676-p43g
+- https://github.com/gradle/gradle/security/advisories/GHSA-882j-w269-vr32
+- https://github.com/gradle/gradle/security/advisories/GHSA-3cfg-jpcr-gfp3
+- https://nvd.nist.gov/vuln/detail/CVE-2026-40000
+- https://www.microsoft.com/en-us/security/blog/2024/05/01/dirty-stream-attack-discovering-and-mitigating-a-common-vulnerability-pattern-in-android-apps/
 
-https://neatbytes.com/solidexplorer/
-https://mixplorer.com/
-https://www.lonelycatgames.com/apps/xplore
-https://www.ghisler.com/android.htm
-https://www.nextapp.com/fx/
-https://play.google.com/store/apps/details?id=com.ghisler.android.TotalCommander
+Upstream releases and registries
+- https://github.com/junrar/junrar/releases/tag/v7.6.1
+- https://github.com/hierynomus/sshj/releases/tag/v0.50.0
+- https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.6.0-3/
+- https://repo1.maven.org/maven2/com/github/junrar/junrar/maven-metadata.xml
+- https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/maven-metadata.xml
+- https://dl.google.com/android/maven2/androidx/datastore/datastore-preferences/maven-metadata.xml
+- https://dl.google.com/android/maven2/androidx/compose/ui/ui-test-junit4-accessibility/maven-metadata.xml
+- https://api.osv.dev/v1/query
 
-### Adjacent projects and patterns
-
-https://github.com/syncthing/syncthing-android
-https://github.com/rclone/rclone
-https://github.com/termux/termux-app
-https://github.com/KDE/dolphin
-https://gitlab.gnome.org/GNOME/nautilus
-https://github.com/TagSpaces/tagspaces
-https://github.com/RikkaApps/Shizuku
-https://github.com/LocalSend/localsend
-
-### Curated lists and community
-
-https://github.com/Heapy/awesome-kotlin
-https://github.com/offa/android-foss
-https://f-droid.org/en/categories/system/
-https://www.reddit.com/r/fossdroid/
-https://www.reddit.com/r/androidapps/
-https://news.ycombinator.com/item?id=38992689
-https://xdaforums.com/t/vote-for-your-favorite-file-manager-mixplorer-vs-solid-explorer-vs-anything-else.4751063/
-
-### Android platform and official guidance
-
-https://developer.android.com/training/data-storage/manage-all-files
-https://developer.android.com/guide/topics/providers/document-provider
-https://developer.android.com/reference/android/provider/DocumentsProvider
-https://developer.android.com/training/data-storage/shared/documents-files
-https://developer.android.com/develop/background-work/services/fgs/service-types
-https://developer.android.com/about/versions/15/behavior-changes-15
-https://developer.android.com/about/versions/16/behavior-changes-16
-https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture
-https://developer.android.com/develop/ui/compose/accessibility
-https://developer.android.com/develop/ui/compose/accessibility/semantics
-https://developer.android.com/privacy-and-security/keystore
-https://developer.android.com/training/package-visibility/declaring
-https://developer.android.com/topic/libraries/architecture/workmanager
-https://developer.android.com/identity/credential-manager
-https://developer.android.com/guide/topics/large-screens
-https://support.google.com/googleplay/android-developer/answer/10467955
-https://developer.android.com/training/sharing/send
-https://source.android.com/docs/core/storage/scoped
-https://developer.android.com/develop/ui/compose/bom/bom-mapping
-
-### Protocol standards
-
-https://www.rfc-editor.org/rfc/rfc959
-https://www.rfc-editor.org/rfc/rfc4253
-https://datatracker.ietf.org/doc/html/rfc4918
-https://www.rfc-editor.org/rfc/rfc5531
-https://www.rfc-editor.org/rfc/rfc6762
-https://datatracker.ietf.org/doc/html/rfc8446
-https://www.rfc-editor.org/rfc/rfc9112
-https://www.rfc-editor.org/rfc/rfc3986
-
-### Academic and engineering research
-
-https://arxiv.org/abs/2007.03905
-https://arxiv.org/abs/1407.5410
-https://arxiv.org/abs/2507.07927
-https://www.usenix.org/conference/atc15/technical-session/presentation/agrawal
-https://www.usenix.org/conference/osdi12/technical-sessions/presentation/tang
-https://www.usenix.org/conference/usenixsecurity24/presentation/dong-zikan
-https://www.usenix.org/conference/usenixsecurity24/presentation/arkalakis
-https://www.usenix.org/conference/atc20/presentation/rebello
-https://www.usenix.org/conference/usenixsecurity12/technical-sessions/presentation/reardon
-https://www.pure.ed.ac.uk/ws/portalfiles/portal/294753517/CAT_PENG_DOA14062021_AFV.pdf
-https://chao-peng.github.io/publication/icsme21/icsme21.pdf
-
-### Dependency releases and documentation
-
-https://github.com/hierynomus/sshj/releases
-https://github.com/hierynomus/sshj/security/advisories
-https://github.com/hierynomus/smbj/releases
-https://github.com/apache/commons-compress
-https://commons.apache.org/proper/commons-compress/changes.html
-https://commons.apache.org/proper/commons-compress/security.html
-https://commons.apache.org/proper/commons-compress/limitations.html
-https://github.com/srikanth-lingala/zip4j/releases
-https://github.com/coil-kt/coil/releases
-https://coil-kt.github.io/coil/upgrading_to_coil3/
-https://developer.android.com/jetpack/androidx/releases/room
-https://developer.android.com/jetpack/androidx/releases/work
-https://github.com/JetBrains/kotlin/releases
-https://github.com/google/dagger/releases
-https://www.bouncycastle.org/latest_releases.html
-
-### Security advisories and verification references
-
-https://osv.dev/vulnerability/CVE-2024-25710
-https://osv.dev/vulnerability/CVE-2024-26308
-https://osv.dev/vulnerability/CVE-2023-42503
-https://osv.dev/vulnerability/GHSA-45x7-px36-x8w8
-https://nvd.nist.gov/vuln/detail/CVE-2020-36843
-https://github.com/hierynomus/sshj/issues/916
-https://github.com/hierynomus/sshj/issues/1000
-https://mas.owasp.org/MASVS/
+Platform documentation
+- https://developer.android.com/privacy-and-security/local-network-permission
+- https://developer.android.com/privacy-and-security/risks/file-providers
+- https://developer.android.com/privacy-and-security/security-config
+- https://developer.android.com/identity/data/autobackup
+- https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start
+- https://developer.android.com/develop/background-work/background-tasks/uidt
+- https://developer.android.com/about/versions/15/behavior-changes-15
+- https://developer.android.com/about/versions/16/behavior-changes-16
+- https://developer.android.com/about/versions/17/behavior-changes-17
+- https://developer.android.com/about/versions/17/behavior-changes-all
+- https://developer.android.com/about/versions/18/features-and-changes
+- https://developer.android.com/jetpack/androidx/releases/pdf
+- https://developer.android.com/guide/topics/resources/app-languages
+- https://developer.android.com/develop/ui/compose/accessibility/testing
 
 ## Open Questions
 
-These questions are intentionally left for product or operator decisions rather than silently answered in the roadmap:
-
-1. Which cloud providers, redirect URIs, OAuth clients, and test accounts will the owner provision, and is the intended contract “optional provider configured by the user” or “first-party sign-in ready”?
-2. Should the share server default to loopback, an explicitly selected interface, or LAN binding with a prominent warning? Is TLS required for the supported release, or is plaintext restricted to a clearly labeled local/LAN mode?
-3. The implemented vault is a biometric/device-credential-gated encrypted container in app-private storage. Remaining product decisions are whether provider-backed files should be supported and what migration policy should apply to contents after uninstall, device migration, or biometric enrollment change.
-4. What exact wording is acceptable for secure delete on flash and remote providers: “best effort overwrite,” “permanent delete,” or a provider-specific capability label?
-5. Is there an app-level multi-user requirement beyond Android work profiles/device users? If yes, what are the identity, ownership, encryption, sharing, and conflict semantics?
-6. Should offline mode mean cached browsing, queued mutations, a full local index, or a sync engine? Each choice has different battery, privacy, and conflict costs.
-7. If a plugin catalog is ever added, what provenance, update, rollback, compatibility, and supply-chain policy should govern it beyond the current local certificate-bound approval?
-8. Which distribution lanes are targets for v1.7.0: sideload/GitHub, F-Droid, Play, or multiple flavors? The F-Droid and Play entries in `Roadmap_Blocked.md` require owner access and product decisions.
-9. Should the minimum Android API remain 26 while the app targets 35/compiles 36, and which Android 15/16 behaviors must be release-blocking rather than informational?
-10. Is JitPack required for a current dependency, or can all production dependencies move to verified Maven repositories with centralized versions and dependency locking?
-11. What is the supported semantic level for remote `search`, `calculateSize`, checksums, and create operations when a protocol cannot offer them efficiently? `Unsupported` is preferable to a false empty or zero result, but the UI wording needs agreement.
-12. What device matrix is available for SAF providers, root/Shizuku, removable USB, large screens, TalkBack, RTL, flash storage, and network failure injection? The answer determines which checks can be automated in CI and which need a documented device lane.
+1. Does the `.zst` path fail on a device the way the APK contents predict, and has any user hit it? Nobody has reported it.
+2. Which of the three BouncyCastle advisories are reachable through sshj as this app configures it?
+3. Can the shell user list, read and write inside Android/data on a current Android 16 image, and what does ZArchiver 1.0.10 do differently from the Shizuku clients that fail there (Shizuku #1574)? The answer decides whether the typed Shizuku file service is worth building.
+4. On a phone running Shizuku 13.6.0 where the UserService never binds, do the maintained forks (thedjchi/Shizuku, d4rken-org/porter) bind it? The answer decides what the error banner should recommend.
+5. Do user-initiated data transfer jobs accept a job with no network constraint? The guide shows only network transfers; if a network is mandatory, local copies stay on the `dataSync` service and its 6-hour cap.
+6. Should the automation feature survive in its broadcast form at all, given that Android 12+ blocks background service starts for it? A bound, token-checked service or a `PendingIntent`-based contract may serve Tasker users with a smaller surface.
+7. Is `plugin_trust` meant to follow the user to a new device? The answer decides whether it belongs in the backup exclusions.
+8. Does the `datatransport` runtime send anything when the Cast button is never used? A packet capture on a clean install would settle the README wording.
+9. androidx.pdf is at 1.0.0-beta01 (2026-08-26) with a floor of API 28; this app's floor is 26. Is a two-reader arrangement acceptable, or does the in-flight `PdfRenderer` reader stay the only one?
+10. How many users run the app on Android TV? Issue #2 is one report; the answer sets how much D-pad test coverage is worth building.
