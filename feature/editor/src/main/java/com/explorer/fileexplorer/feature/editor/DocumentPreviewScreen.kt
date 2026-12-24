@@ -1,66 +1,79 @@
 package com.explorer.fileexplorer.feature.editor
 
 import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.explorer.fileexplorer.core.designsystem.R as DesignSystemR
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.explorer.fileexplorer.core.designsystem.R as DesignSystemR
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.File
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import javax.inject.Inject
-import kotlin.math.roundToInt
+
+data class PdfSearchState(
+    val active: Boolean = false,
+    val query: String = "",
+    val running: Boolean = false,
+    val finished: Boolean = false,
+    val matches: List<PdfMatch> = emptyList(),
+    val current: Int = -1,
+)
 
 data class DocumentPreviewUiState(
     val filePath: String = "",
@@ -68,15 +81,11 @@ data class DocumentPreviewUiState(
     val type: PreviewDocumentType? = null,
     val isLoading: Boolean = true,
     val error: String? = null,
-    val pdfPage: Int = 0,
     val pdfPageCount: Int = 0,
-    val pdfBitmap: Bitmap? = null,
+    val pdfFirstAspect: Float = 1.4142f,
+    val pdfCanSearch: Boolean = false,
     val document: DocumentPreviewData? = null,
-)
-
-private data class PdfRenderResult(
-    val pageCount: Int,
-    val bitmap: Bitmap,
+    val search: PdfSearchState = PdfSearchState(),
 )
 
 @HiltViewModel
@@ -84,136 +93,141 @@ class DocumentPreviewViewModel @Inject constructor() : ViewModel() {
     private val _state = MutableStateFlow(DocumentPreviewUiState())
     val state: StateFlow<DocumentPreviewUiState> = _state.asStateFlow()
 
-    private var operation: Job? = null
+    private var session: PdfSession? = null
+    private var loadJob: Job? = null
+    private var searchJob: Job? = null
 
     fun loadFile(path: String) {
-        if (path == _state.value.filePath && !_state.value.isLoading) return
-        operation?.cancel()
-        recycle(_state.value.pdfBitmap)
-        val type = when (File(path).extension.lowercase()) {
-            "pdf" -> PreviewDocumentType.PDF
-            "docx" -> PreviewDocumentType.DOCX
-            "xlsx" -> PreviewDocumentType.XLSX
-            "epub" -> PreviewDocumentType.EPUB
-            else -> null
-        }
+        val current = _state.value
+        if (path == current.filePath && current.error == null && (current.isLoading || current.document != null || current.pdfPageCount > 0)) return
+        loadJob?.cancel()
+        searchJob?.cancel()
+        session?.close()
+        session = null
+        val type = PreviewDocumentType.fromExtension(File(path).extension)
         _state.value = DocumentPreviewUiState(
             filePath = path,
             fileName = path.substringAfterLast('/'),
             type = type,
             isLoading = true,
         )
-        operation = viewModelScope.launch {
-            var rendered: PdfRenderResult? = null
+        loadJob = viewModelScope.launch {
+            var opened: PdfSession? = null
             try {
                 when (type) {
-                    PreviewDocumentType.PDF -> {
-                        rendered = withContext(Dispatchers.IO) { renderPdfPage(path, 0) }
-                        _state.value = _state.value.copy(
-                            isLoading = false,
-                            pdfPageCount = rendered!!.pageCount,
-                            pdfBitmap = rendered!!.bitmap,
-                        )
-                        rendered = null
-                    }
-
-                    PreviewDocumentType.DOCX, PreviewDocumentType.XLSX, PreviewDocumentType.EPUB -> {
-                        val document = withContext(Dispatchers.IO) { DocumentPreviewParser.parse(path) }
-                        _state.value = _state.value.copy(isLoading = false, document = document)
-                    }
-
                     null -> error("Unsupported preview format")
+                    PreviewDocumentType.PDF -> {
+                        val aspect = withContext(Dispatchers.IO) {
+                            val created = PdfSession(File(path))
+                            opened = created
+                            require(created.pageCount > 0) { "This PDF has no pages" }
+                            created.aspect(0)
+                        }
+                        val ready = opened!!
+                        session = ready
+                        opened = null
+                        _state.update {
+                            it.copy(
+                                isLoading = false,
+                                pdfPageCount = ready.pageCount,
+                                pdfFirstAspect = aspect,
+                                pdfCanSearch = ready.canSearch,
+                            )
+                        }
+                    }
+                    else -> {
+                        val document = withContext(Dispatchers.IO) { DocumentPreviewParser.parse(path) }
+                        _state.update { it.copy(isLoading = false, document = document) }
+                    }
                 }
-            } catch (_: CancellationException) {
-                recycle(rendered?.bitmap)
-                throw CancellationException()
+            } catch (cancelled: CancellationException) {
+                opened?.close()
+                throw cancelled
             } catch (error: Exception) {
-                recycle(rendered?.bitmap)
-                _state.value = _state.value.copy(
-                    isLoading = false,
-                    error = error.message ?: "Unable to preview file",
-                )
+                opened?.close()
+                _state.update { it.copy(isLoading = false, error = error.message ?: "Unable to preview file") }
+            } catch (error: OutOfMemoryError) {
+                opened?.close()
+                _state.update { it.copy(isLoading = false, error = "This file is too large to preview") }
             }
         }
     }
 
-    fun previousPage() {
-        val current = _state.value
-        if (current.type != PreviewDocumentType.PDF || current.pdfPage == 0 || current.isLoading) return
-        renderPage(current.pdfPage - 1)
-    }
+    fun cachedPdfPage(index: Int): Bitmap? = session?.cached(index)
 
-    fun nextPage() {
-        val current = _state.value
-        if (current.type != PreviewDocumentType.PDF || current.pdfPage + 1 >= current.pdfPageCount || current.isLoading) return
-        renderPage(current.pdfPage + 1)
-    }
+    fun pdfAspect(index: Int): Float = session?.cachedAspect(index) ?: _state.value.pdfFirstAspect
 
-    private fun renderPage(page: Int) {
-        val current = _state.value
-        operation?.cancel()
-        _state.value = current.copy(isLoading = true, error = null)
-        operation = viewModelScope.launch {
-            var rendered: PdfRenderResult? = null
-            try {
-                rendered = withContext(Dispatchers.IO) { renderPdfPage(current.filePath, page) }
-                recycle(_state.value.pdfBitmap)
-                _state.value = _state.value.copy(
-                    isLoading = false,
-                    pdfPage = page,
-                    pdfPageCount = rendered!!.pageCount,
-                    pdfBitmap = rendered!!.bitmap,
-                )
-                rendered = null
-            } catch (_: CancellationException) {
-                recycle(rendered?.bitmap)
-                throw CancellationException()
-            } catch (error: Exception) {
-                recycle(rendered?.bitmap)
-                _state.value = _state.value.copy(isLoading = false, error = error.message ?: "Unable to render PDF page")
-            }
+    suspend fun renderPdfPage(index: Int, widthPx: Int): Bitmap? {
+        val current = session ?: return null
+        return try {
+            withContext(Dispatchers.IO) { current.render(index, widthPx.coerceAtLeast(64)) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
         }
     }
 
-    private fun renderPdfPage(path: String, pageIndex: Int): PdfRenderResult {
-        val descriptor = ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
-        val renderer = PdfRenderer(descriptor)
-        try {
-            require(pageIndex in 0 until renderer.pageCount) { "PDF page is out of range" }
-            val page = renderer.openPage(pageIndex)
-            var bitmap: Bitmap? = null
-            try {
-                val scale = minOf(
-                    2.5f,
-                    1440f / page.width.toFloat(),
-                    4096f / page.height.toFloat(),
-                )
-                val width = (page.width * scale).roundToInt().coerceAtLeast(1)
-                val height = (page.height * scale).roundToInt().coerceAtLeast(1)
-                bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                bitmap.eraseColor(Color.WHITE)
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                return PdfRenderResult(renderer.pageCount, bitmap)
-            } catch (error: Exception) {
-                recycle(bitmap)
-                throw error
-            } finally {
-                page.close()
+    fun openSearch() {
+        _state.update { it.copy(search = it.search.copy(active = true)) }
+    }
+
+    fun closeSearch() {
+        searchJob?.cancel()
+        _state.update { it.copy(search = PdfSearchState()) }
+    }
+
+    fun setSearchQuery(query: String) {
+        _state.update { it.copy(search = it.search.copy(query = query)) }
+    }
+
+    fun runSearch() {
+        val query = _state.value.search.query.trim()
+        val current = session ?: return
+        if (query.isEmpty()) return
+        searchJob?.cancel()
+        _state.update {
+            it.copy(search = it.search.copy(running = true, finished = false, matches = emptyList(), current = -1))
+        }
+        searchJob = viewModelScope.launch {
+            for (page in 0 until current.pageCount) {
+                val found = try {
+                    withContext(Dispatchers.IO) { current.search(page, query) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (found.isNotEmpty()) {
+                    _state.update {
+                        val matches = it.search.matches + found
+                        it.copy(search = it.search.copy(matches = matches, current = if (it.search.current < 0) 0 else it.search.current))
+                    }
+                }
             }
-        } finally {
-            renderer.close()
-            descriptor.close()
+            _state.update { it.copy(search = it.search.copy(running = false, finished = true)) }
+        }
+    }
+
+    fun nextMatch() = moveMatch(1)
+
+    fun previousMatch() = moveMatch(-1)
+
+    private fun moveMatch(step: Int) {
+        _state.update {
+            val count = it.search.matches.size
+            if (count == 0) it else it.copy(search = it.search.copy(current = Math.floorMod(it.search.current + step, count)))
         }
     }
 
     override fun onCleared() {
-        operation?.cancel()
-        recycle(_state.value.pdfBitmap)
+        loadJob?.cancel()
+        searchJob?.cancel()
+        session?.close()
+        session = null
         super.onCleared()
-    }
-
-    private fun recycle(bitmap: Bitmap?) {
-        if (bitmap != null && !bitmap.isRecycled) bitmap.recycle()
     }
 }
 
@@ -226,157 +240,172 @@ fun DocumentPreviewScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(filePath) { viewModel.loadFile(filePath) }
+    var showGoTo by rememberSaveable { mutableStateOf(false) }
+    val pdfListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val isPdf = state.type == PreviewDocumentType.PDF && state.pdfPageCount > 0
+
+    BackHandler(enabled = state.search.active, onBack = viewModel::closeSearch)
+
+    LaunchedEffect(state.search.current) {
+        val match = state.search.matches.getOrNull(state.search.current) ?: return@LaunchedEffect
+        pdfListState.animateScrollToItem(match.page)
+    }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        state.fileName.ifBlank { "Preview" },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(DesignSystemR.string.back))
-                    }
-                },
-            )
+            if (state.search.active) {
+                PdfSearchBar(state.search, viewModel)
+            } else {
+                TopAppBar(
+                    title = {
+                        Text(
+                            state.fileName.ifBlank { stringResource(DesignSystemR.string.preview) },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(DesignSystemR.string.back))
+                        }
+                    },
+                    actions = {
+                        if (isPdf && state.pdfCanSearch) {
+                            IconButton(onClick = viewModel::openSearch) {
+                                Icon(Icons.Filled.Search, stringResource(DesignSystemR.string.search_in_document))
+                            }
+                        }
+                        if (isPdf && state.pdfPageCount > 1) {
+                            IconButton(onClick = { showGoTo = true }) {
+                                Icon(Icons.Filled.Tag, stringResource(DesignSystemR.string.go_to_page))
+                            }
+                        }
+                    },
+                )
+            }
         },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            val document = state.document
             when {
                 state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 state.error != null -> Text(
-                    state.error!!,
+                    state.error.orEmpty(),
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.align(Alignment.Center).padding(24.dp),
                 )
-                state.type == PreviewDocumentType.PDF -> PdfPreviewContent(state, viewModel)
-                state.type == PreviewDocumentType.DOCX -> DocxPreviewContent(state.document?.paragraphs.orEmpty())
-                state.type == PreviewDocumentType.XLSX -> XlsxPreviewContent(state.document?.rows.orEmpty())
-                state.type == PreviewDocumentType.EPUB -> EpubPreviewContent(state.document)
+                isPdf -> PdfReader(
+                    pageCount = state.pdfPageCount,
+                    search = state.search,
+                    listState = pdfListState,
+                    aspect = viewModel::pdfAspect,
+                    cached = viewModel::cachedPdfPage,
+                    render = viewModel::renderPdfPage,
+                    onPageIndicatorClick = { if (state.pdfPageCount > 1) showGoTo = true },
+                )
+                document == null -> Unit
+                document.type.kind == PreviewKind.TEXT_DOCUMENT -> TextDocumentContent(document, state.filePath)
+                document.type.kind == PreviewKind.SPREADSHEET -> SpreadsheetContent(document)
+                document.type.kind == PreviewKind.PRESENTATION -> PresentationContent(document, state.filePath)
+                document.type.kind == PreviewKind.EBOOK -> EpubPreviewContent(document)
             }
         }
+    }
+
+    if (showGoTo) {
+        GoToPageDialog(
+            pageCount = state.pdfPageCount,
+            onDismiss = { showGoTo = false },
+            onGo = { page ->
+                showGoTo = false
+                scope.launch { pdfListState.scrollToItem(page - 1) }
+            },
+        )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PdfPreviewContent(state: DocumentPreviewUiState, viewModel: DocumentPreviewViewModel) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            IconButton(onClick = viewModel::previousPage, enabled = state.pdfPage > 0) {
-                Icon(Icons.Filled.ChevronLeft, stringResource(DesignSystemR.string.previous_page))
+private fun PdfSearchBar(search: PdfSearchState, viewModel: DocumentPreviewViewModel) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    TopAppBar(
+        navigationIcon = {
+            IconButton(onClick = viewModel::closeSearch) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(DesignSystemR.string.close))
             }
-            Text(stringResource(DesignSystemR.string.pdf_page_count, state.pdfPage + 1, state.pdfPageCount), style = MaterialTheme.typography.labelLarge)
-            IconButton(onClick = viewModel::nextPage, enabled = state.pdfPage + 1 < state.pdfPageCount) {
-                Icon(Icons.Filled.ChevronRight, stringResource(DesignSystemR.string.next_page))
-            }
-        }
-        HorizontalDivider()
-        state.pdfBitmap?.let { bitmap ->
-            Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = stringResource(DesignSystemR.string.pdf_page, state.pdfPage + 1),
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth().padding(8.dp),
+        },
+        title = {
+            TextField(
+                value = search.query,
+                onValueChange = viewModel::setSearchQuery,
+                placeholder = { Text(stringResource(DesignSystemR.string.find_text_hint)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    keyboard?.hide()
+                    viewModel.runSearch()
+                }),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                ),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            )
+        },
+        actions = {
+            when {
+                search.running && search.matches.isEmpty() ->
+                    CircularProgressIndicator(modifier = Modifier.padding(horizontal = 8.dp).size(20.dp), strokeWidth = 2.dp)
+                search.matches.isNotEmpty() -> Text(
+                    stringResource(DesignSystemR.string.position_of_total, search.current + 1, search.matches.size),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                search.finished -> Text(
+                    stringResource(DesignSystemR.string.no_matches),
+                    style = MaterialTheme.typography.labelLarge,
                 )
             }
-        }
-    }
+            IconButton(onClick = viewModel::previousMatch, enabled = search.matches.isNotEmpty()) {
+                Icon(Icons.Filled.KeyboardArrowUp, stringResource(DesignSystemR.string.previous_match))
+            }
+            IconButton(onClick = viewModel::nextMatch, enabled = search.matches.isNotEmpty()) {
+                Icon(Icons.Filled.KeyboardArrowDown, stringResource(DesignSystemR.string.next_match))
+            }
+        },
+    )
 }
 
 @Composable
-private fun DocxPreviewContent(paragraphs: List<String>) {
-    if (paragraphs.isEmpty()) {
-        EmptyPreviewMessage(stringResource(DesignSystemR.string.docx_no_text))
-        return
-    }
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        itemsIndexed(paragraphs) { _, paragraph ->
-            Text(paragraph, style = MaterialTheme.typography.bodyLarge)
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun XlsxPreviewContent(rows: List<List<String>>) {
-    if (rows.isEmpty()) {
-        EmptyPreviewMessage(stringResource(DesignSystemR.string.xlsx_no_cells))
-        return
-    }
-    LazyColumn(
-        contentPadding = PaddingValues(vertical = 8.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        itemsIndexed(rows) { index, row ->
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "${index + 1}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(36.dp),
-                )
-                row.forEach { value ->
-                    Text(
-                        value,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.width(160.dp).padding(horizontal = 8.dp, vertical = 6.dp),
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+private fun GoToPageDialog(pageCount: Int, onDismiss: () -> Unit, onGo: (Int) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val page = text.toIntOrNull()?.takeIf { it in 1..pageCount }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(DesignSystemR.string.go_to_page)) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { value -> text = value.filter(Char::isDigit).take(6) },
+                label = { Text(stringResource(DesignSystemR.string.page_number_range, pageCount)) },
+                singleLine = true,
+                isError = text.isNotEmpty() && page == null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { page?.let(onGo) }),
+                modifier = Modifier.focusRequester(focusRequester),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { page?.let(onGo) }, enabled = page != null) {
+                Text(stringResource(DesignSystemR.string.go))
             }
-            HorizontalDivider()
-        }
-    }
-}
-
-@Composable
-private fun EpubPreviewContent(document: DocumentPreviewData?) {
-    val chapters = document?.epubChapters.orEmpty()
-    if (chapters.isEmpty()) {
-        EmptyPreviewMessage(stringResource(DesignSystemR.string.epub_no_text))
-        return
-    }
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        document?.title?.takeIf(String::isNotBlank)?.let { title ->
-            item {
-                Text(title, style = MaterialTheme.typography.headlineSmall)
-            }
-        }
-        chapters.forEach { chapter ->
-            item {
-                Text(chapter.title, style = MaterialTheme.typography.titleLarge)
-            }
-            items(chapter.paragraphs) { paragraph ->
-                Text(paragraph, style = MaterialTheme.typography.bodyLarge)
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyPreviewMessage(message: String) {
-    Text(message, modifier = Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(DesignSystemR.string.cancel)) }
+        },
+    )
 }

@@ -17,6 +17,7 @@ import com.explorer.fileexplorer.feature.cloud.CloudScreen
 import com.explorer.fileexplorer.feature.editor.EditorScreen
 import com.explorer.fileexplorer.feature.editor.HexEditorScreen
 import com.explorer.fileexplorer.feature.editor.DocumentPreviewScreen
+import com.explorer.fileexplorer.feature.editor.MediaGalleryScreen
 import com.explorer.fileexplorer.feature.network.NetworkScreen
 import com.explorer.fileexplorer.feature.network.ShareServerScreen
 import com.explorer.fileexplorer.feature.search.SearchScreen
@@ -46,6 +47,7 @@ object Routes {
     const val EDITOR = "editor/{filePath}"
     const val HEX_EDITOR = "hex/{filePath}"
     const val PREVIEW = "preview/{filePath}"
+    const val GALLERY = "gallery/{filePath}"
     const val APPS = "apps"
     const val TRASH = "trash"
     const val ANALYZER = "analyzer"
@@ -55,6 +57,7 @@ object Routes {
     fun editorRoute(filePath: String) = "editor/${routeArg(filePath)}"
     fun hexEditorRoute(filePath: String) = "hex/${routeArg(filePath)}"
     fun previewRoute(filePath: String) = "preview/${routeArg(filePath)}"
+    fun galleryRoute(filePath: String) = "gallery/${routeArg(filePath)}"
     fun browserAtPath(path: String) = "browser/${routeArg(path)}"
     fun savedSearchRoute(query: String, scopePath: String, useRegex: Boolean) =
         "search/saved/${routeArg(query)}/${routeArg(scopePath)}/$useRegex"
@@ -89,6 +92,7 @@ fun AppNavigation(
                 onOpenEditor = { path -> navController.navigate(Routes.editorRoute(path)) },
                 onOpenHexEditor = { path -> navController.navigate(Routes.hexEditorRoute(path)) },
                 onOpenPreview = { path -> navController.navigate(Routes.previewRoute(path)) },
+                onOpenGallery = { path -> navController.navigate(Routes.galleryRoute(path)) },
             )
         }
         composable(
@@ -117,6 +121,7 @@ fun AppNavigation(
                 onOpenEditor = { path -> navController.navigate(Routes.editorRoute(path)) },
                 onOpenHexEditor = { path -> navController.navigate(Routes.hexEditorRoute(path)) },
                 onOpenPreview = { path -> navController.navigate(Routes.previewRoute(path)) },
+                onOpenGallery = { path -> navController.navigate(Routes.galleryRoute(path)) },
             )
         }
 
@@ -191,6 +196,14 @@ fun AppNavigation(
         ) { backStackEntry ->
             val filePath = backStackEntry.arguments?.getString("filePath") ?: ""
             DocumentPreviewScreen(filePath = filePath, onNavigateBack = { navController.popBackStack() })
+        }
+
+        composable(
+            route = Routes.GALLERY,
+            arguments = listOf(navArgument("filePath") { type = NavType.StringType }),
+        ) { backStackEntry ->
+            val filePath = backStackEntry.arguments?.getString("filePath") ?: ""
+            MediaGalleryScreen(filePath = filePath, onBack = { navController.popBackStack() })
         }
     }
 }

@@ -82,6 +82,7 @@ fun BrowserScreen(
     onOpenEditor: (String) -> Unit = {},
     onOpenHexEditor: (String) -> Unit = {},
     onOpenPreview: (String) -> Unit = {},
+    onOpenGallery: (String) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -124,16 +125,11 @@ fun BrowserScreen(
         viewModel.events.collect { event ->
             when (event) {
                 is BrowserEvent.Toast -> Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
-                is BrowserEvent.OpenFile -> {
-                    val extension = event.item.extension.lowercase()
-                    if (event.item.path.startsWith("/") && extension in setOf("pdf", "docx", "xlsx", "epub")) {
-                        onOpenPreview(event.item.path)
-                    } else if (event.item.path.startsWith("/") &&
-                        (event.item.isText || extension in setOf("kt", "java", "py", "js", "ts", "json", "xml", "html", "css", "sh", "ps1", "md", "txt", "yml", "yaml", "toml", "cfg", "ini", "conf", "log", "csv", "sql", "c", "cpp", "h", "rs", "go", "rb", "php", "swift", "gradle", "properties"))) {
-                        onOpenEditor(event.item.path)
-                    } else {
-                        openFile(context, event.item)
-                    }
+                is BrowserEvent.OpenFile -> when (BuiltInViewers.targetFor(event.item)) {
+                    ViewerTarget.DOCUMENT -> onOpenPreview(event.item.path)
+                    ViewerTarget.GALLERY -> onOpenGallery(event.item.path)
+                    ViewerTarget.EDITOR -> onOpenEditor(event.item.path)
+                    ViewerTarget.EXTERNAL -> openFile(context, event.item)
                 }
                 is BrowserEvent.ShareFiles -> shareFiles(context, event.items)
                 is BrowserEvent.SendNearbyFiles -> sendNearbyFiles(context, event.items)
