@@ -441,6 +441,35 @@ val verifyExportedSurfaceSmoke = tasks.register("verifyExportedSurfaceSmoke") {
     }
 }
 
+val verifyReleaseShrinkerKeeps = tasks.register("verifyReleaseShrinkerKeeps") {
+    group = "verification"
+    description = "Checks that R8 kept the classes another process loads by name in the release build."
+    dependsOn(":app:minifyReleaseWithR8")
+    doLast {
+        val mapping = rootProject.file("app/build/outputs/mapping/release/mapping.txt")
+        check(mapping.isFile) { "Release R8 mapping is missing: ${mapping.path}" }
+        // The Shizuku server instantiates the UserService by name in its own process.
+        val required = mapOf(
+            "com.explorer.fileexplorer.core.storage.ShizukuShellService" to listOf(
+                "void <init>()",
+                "java.lang.String execute(java.lang.String,long)",
+            ),
+        )
+        val lines = mapping.readLines()
+        required.forEach { (className, members) ->
+            val start = lines.indexOfFirst { it.startsWith("$className -> ") }
+            check(start >= 0) { "R8 removed or merged $className; keep it in core/storage/consumer-rules.pro" }
+            val body = lines.drop(start + 1).takeWhile { it.startsWith(" ") || it.startsWith("#") }
+            members.forEach { member ->
+                check(body.any { member in it }) {
+                    "R8 dropped $member from $className; the Shizuku server can't start it"
+                }
+            }
+        }
+        logger.lifecycle("Release shrinker kept ${required.size} externally loaded class(es)")
+    }
+}
+
 val releaseSmoke = tasks.register("releaseSmoke") {
     group = "verification"
     description = "Builds and installs the debug artifact, then runs exported-surface and API-level smoke tests."
@@ -448,6 +477,7 @@ val releaseSmoke = tasks.register("releaseSmoke") {
         verifyExportedSurfaceSmoke,
         verifyAccessibilityLocalization,
         verifyAndroidUpgradeReadiness,
+        verifyReleaseShrinkerKeeps,
         ":app:assembleDebug",
         ":app:connectedDebugAndroidTest",
     )
